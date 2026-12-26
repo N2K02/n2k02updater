@@ -20,7 +20,7 @@ Private, reusable Android in-app updater for N2K02 apps, based on the existing m
 ## Resilient APK downloads
 
 - HTTPS-only redirects, checksum-scoped partial APKs, and safe HTTP Range validation.
-- Retry HTTP 408/502/503/504, socket timeouts and unexpected EOF up to three times
+- Retry HTTP 408/502/503/504, socket timeouts, dropped connections and unexpected EOF up to three times
   with bounded backoff. Rate limits (403/429), bad checksums, invalid package names
   and untrusted signing certificates never trigger automatic retries.
 - Transient HTTP errors leave partial APK bytes intact; ignored or malformed Range
@@ -183,7 +183,10 @@ resume from the last saved offset. Without Range support the download restarts.
 **No partial file is ever installable:** SHA-256, APK package identity,
 versionCode and signing identity are checked on the entire APK each time.
 A completed APK's verified/Ready state is not restored after process death;
-it must be verified again before installation. Changing apps, installed
+it must be verified again before installation. An intact earlier
+download is rehashed and verified in place, so it is not downloaded twice.
+APKs and partial files of every other release are deleted when the controller
+starts and when a download begins. Changing apps, installed
 versions, or release channels invalidates stale cached offers.
 
 

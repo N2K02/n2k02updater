@@ -1,9 +1,15 @@
-name: Legacy ADB in-place install verification
+name: In-place install verification
+# Installs the two newest published APKs of real consumer apps on an emulator, in order.
+# Releases are looked up at run time: retention keeps only recent builds, so links to
+# fixed old versions stop working after a few days.
 on:
   pull_request:
     paths:
       - '.github/workflows/legacy-install-test.yml'
       - '.github/scripts/legacy-install-smoke.sh'
+      - 'updater/src/main/java/dev/n2k02/updater/VerifiedApkDownloader.kt'
+      - 'updater/src/main/java/dev/n2k02/updater/ApkSigningCompatibility.kt'
+      - 'updater/src/main/java/dev/n2k02/updater/UpdaterInstaller.kt'
 permissions:
   contents: read
 jobs:
@@ -15,38 +21,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - app: "SEQ"
-            package: "com.n2k02.seq"
-            old_url: "https://github.com/N2K02/SEQ/releases/download/v0.7/SEQ-0.7.apk"
-            old_sha: "7dbd31a87873060a0383cfe59a139a13e059b814b2b30faaab7b7ac97d19db1d"
-            old_code: 100260
-            new_url: "https://github.com/N2K02/SEQ/releases/download/adb-v0.9/SEQ-ADB-0.9.apk"
-            new_sha: "9492b94ea37ded21c58cc4aeb7ec42d3b4f8e4ee9f5ce01353164bcdb0191b99"
-            new_code: 100308
-          - app: "VREC"
-            package: "com.vrec.app"
-            old_url: "https://github.com/N2K02/VREC/releases/download/v7.7/VREC-7.7.apk"
-            old_sha: "7721f5fbfdc59c08800c3d773b51c6adaa896e8559a39f84f153c06f91474695"
-            old_code: 101194
-            new_url: "https://github.com/N2K02/VREC/releases/download/adb-v8.1/VREC-ADB-8.1.apk"
-            new_sha: "beb21258c498cd0c4e14b7b2d379a55a01d0a164f4ef2c6cf6ac3f4c5acab1fa"
-            new_code: 101265
-          - app: "SDCleaner"
-            package: "dev.n2k02.sdcleaner"
-            old_url: "https://github.com/N2K02/SDCleaner/releases/download/sdcleaner-v2.3/SDCleaner-2.3.apk"
-            old_sha: "440f7d60fbbbc7753c0c13fc8202c6070512d49a0a19186c24f7be0746a267bd"
-            old_code: 100264
-            new_url: "https://github.com/N2K02/SDCleaner/releases/download/adb-sdcleaner-v2.5/SDCleaner-ADB-2.5.apk"
-            new_sha: "a8ad81af2f975c431dcb081ad0673b9af1670275c87ab82e3a29a397e44cf362"
-            new_code: 100375
+          - app: "MRadio"
+            package: "com.mradio.app"
+          - app: "NetSpeed"
+            package: "com.netspeed.app"
+          - app: "PBar"
+            package: "com.n2k02.pbar"
     env:
+      APK_REPOSITORY: N2K02/${{ matrix.app }}
       APK_PACKAGE: ${{ matrix.package }}
-      OLD_APK_URL: ${{ matrix.old_url }}
-      OLD_APK_SHA: ${{ matrix.old_sha }}
-      OLD_CODE: ${{ matrix.old_code }}
-      NEW_APK_URL: ${{ matrix.new_url }}
-      NEW_APK_SHA: ${{ matrix.new_sha }}
-      NEW_CODE: ${{ matrix.new_code }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - name: Enable KVM access for the hosted emulator
@@ -66,5 +50,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: legacy-install-${{ matrix.app }}
+          name: in-place-install-${{ matrix.app }}
           path: ${{ runner.temp }}/legacy-install/*.txt

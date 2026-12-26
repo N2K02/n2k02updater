@@ -59,7 +59,24 @@ class VerifiedApkDownloader(private val context: Context) {
         val directory = File(context.cacheDir, "n2k02-updates").apply { mkdirs() }
         if (!directory.isDirectory) throw IOException("Cannot create update cache")
         val maxBytes = 1024L * 1024L * 1024L
-        val partial = File(directory, "partial-${release.versionCode}-${expectedHash.take(16).lowercase()}.part")
+        UpdateCacheFiles.prune(directory, keep = release)
+        val partial = File(directory, UpdateCacheFiles.partialName(release))
+        val destination = File(directory, UpdateCacheFiles.verifiedName(release))
+        // The verified state is never restored after process death, but an intact earlier
+        // download can be hashed and verified again instead of using mobile data twice.
+        if (destination.isFile) {
+            if (UpdateCacheFiles.matches(destination, release)) {
+                try {
+                    verifyPackage(destination, config, release.versionCode)
+                } catch (error: Exception) {
+                    destination.delete()
+                    throw error
+                }
+                onProgress(1f)
+                return@withContext destination
+            }
+            destination.delete()
+        }
         if (partial.length() >= maxBytes || (release.apkSize != null && partial.length() > release.apkSize)) {
             partial.delete()
         }
@@ -133,6 +150,9 @@ class VerifiedApkDownloader(private val context: Context) {
                         coroutineContext.ensureActive()
                         val n = input.read(bytes)
                         if (n < 0) break
+                        // read() can block past a cancellation. Writing afterwards could
+                        // interleave with a restarted download of the same partial file.
+                        coroutineContext.ensureActive()
                         output.write(bytes, 0, n)
                         digest.update(bytes, 0, n)
                         received += n
@@ -159,7 +179,6 @@ class VerifiedApkDownloader(private val context: Context) {
                 partial.delete()
                 throw error
             }
-            val destination = File(directory, "verified-${release.versionCode}-${expectedHash.take(16).lowercase()}.apk")
             if (destination.exists() && !destination.delete()) throw IOException("Cannot replace cached APK")
             if (!partial.renameTo(destination)) throw IOException("Cannot store verified APK")
             destination

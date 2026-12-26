@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -55,6 +56,14 @@ class UpdaterController(
     private var operation: Job? = null
     private var verifiedFile: File? = null
     private var installerOpened = false
+
+    init {
+        // Drop APKs of releases that are already installed or no longer offered.
+        val pending = (mutableStatus.value as? UpdateStatus.Available)?.release
+        scope.launch(Dispatchers.IO) {
+            runCatching { UpdateCacheFiles.prune(File(appContext.cacheDir, "n2k02-updates"), pending) }
+        }
+    }
 
     /** Throttled automatic refresh that preserves pending downloads and install state. */
     fun refreshIfDue() = check(manual = false)
@@ -164,11 +173,7 @@ class UpdaterController(
                 mutableLastCheckedAt.value = completed.attemptedAt
                 mutableLastSuccessfulCheckAt.value = completed.succeededAt
                 mutableLastCheckFailed.value = false
-                mutableStatus.value = when {
-                    offered != null -> UpdateStatus.Available(offered)
-                    manual -> UpdateStatus.Current
-                    else -> UpdateStatus.Idle
-                }
+                mutableStatus.value = UpdateOfferPolicy.checkSuccess(release, offered)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -204,7 +209,7 @@ class UpdaterController(
             mutableStatus.value = UpdateStatus.Downloading(release, null)
             try {
                 verifiedFile = downloader.download(release, liveConfig()) { progress ->
-                    mutableStatus.value = UpdateStatus.Downloading(release, progress)
+                    mutableStatus.update { UpdateOfferPolicy.progress(it, release, progress) }
                 }
                 mutableStatus.value = UpdateStatus.Ready(release)
             } catch (cancel: CancellationException) {

@@ -23,8 +23,14 @@ class GitHubReleaseSource(
         val stable = fetchReleases(config.repository, latest = true)
             ?.let { parseRelease(it, config.installedVersionCode, repository = config.repository) }
         if (!config.experimentalEnabled) return stable
-        val experimental = fetchReleases(config.repository, latest = false)
-            ?.let { parseExperimentalReleases(it, config.installedVersionCode) }
+        // A failed experimental query must not hide a stable update that was already found.
+        val experimental = try {
+            fetchReleases(config.repository, latest = false)
+                ?.let { parseExperimentalReleases(it, config.installedVersionCode) }
+        } catch (error: Exception) {
+            if (stable == null) throw error
+            null
+        }
         return listOfNotNull(stable, experimental).maxByOrNull { it.versionCode }
     }
 
@@ -40,7 +46,7 @@ class GitHubReleaseSource(
             connection.setRequestProperty("User-Agent", "N2K02Updater-Android")
             val status = connection.responseCode
             if (status == 404) return null
-            if (status != 200) throw IOException("GitHub release request failed (HTTP $status)")
+            if (status != 200) throw IOException(requestFailure(status))
             return connection.inputStream.bufferedReader().use { it.readText() }
         } finally {
             connection.disconnect()
@@ -48,6 +54,12 @@ class GitHubReleaseSource(
     }
 
     companion object {
+        /** Unauthenticated GitHub requests are limited per hour and per network address. */
+        internal fun requestFailure(status: Int): String =
+            if (status == 403 || status == 429)
+                "GitHub is limiting update checks from this network (HTTP $status). Try again in about an hour."
+            else "GitHub release request failed (HTTP $status)"
+
         private val sha256Pattern = Regex("sha256:([a-fA-F0-9]{64})")
 
         /** The stable tag encodes the version. Experimental tags encode PR and run. */
