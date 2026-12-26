@@ -21,6 +21,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,6 +78,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
@@ -307,7 +312,12 @@ private fun UpdatePageContent(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth(),
+                // One full-width switch for touch and TalkBack, instead of a small unnamed target.
+                modifier = Modifier.fillMaxWidth().toggleable(
+                    value = experimentalEnabled,
+                    role = Role.Switch,
+                    onValueChange = onExperimentalEnabledChange,
+                ),
             ) {
                 Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column(modifier = Modifier.weight(1f)) {
@@ -318,7 +328,7 @@ private fun UpdatePageContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = experimentalEnabled, onCheckedChange = onExperimentalEnabledChange)
+                Switch(checked = experimentalEnabled, onCheckedChange = null)
             }
         }
         HorizontalDivider()
@@ -563,6 +573,7 @@ private fun StatusPanel(status: UpdateStatus, installed: String?) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                 text = when (phase) {
                                     UpdatePagePhase.IDLE -> "Check for updates"
                                     UpdatePagePhase.CHECKING -> "Checking for updates"

@@ -2,6 +2,7 @@ package dev.n2k02.updater
 
 import java.io.EOFException
 import java.io.IOException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 
 /**
@@ -27,7 +28,9 @@ internal object DownloadRetryPolicy {
         if (retriesAlreadyUsed >= maxRetries) return false
         val code = status(error)
         return if (code != null) code in transientStatuses
-        else error is SocketTimeoutException || error is EOFException
+        // SocketException covers "Connection reset" and "Software caused connection abort",
+        // the usual result of switching between Wi-Fi and mobile data mid-download.
+        else error is SocketTimeoutException || error is EOFException || error is SocketException
     }
 
     fun backoffMillis(retriesAlreadyUsed: Int): Long =

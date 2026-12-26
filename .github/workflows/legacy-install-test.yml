@@ -1,0 +1,54 @@
+name: In-place install verification
+# Installs the two newest published APKs of real consumer apps on an emulator, in order.
+# Releases are looked up at run time: retention keeps only recent builds, so links to
+# fixed old versions stop working after a few days.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/legacy-install-test.yml'
+      - '.github/scripts/legacy-install-smoke.sh'
+      - 'updater/src/main/java/dev/n2k02/updater/VerifiedApkDownloader.kt'
+      - 'updater/src/main/java/dev/n2k02/updater/ApkSigningCompatibility.kt'
+      - 'updater/src/main/java/dev/n2k02/updater/UpdaterInstaller.kt'
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: In-place update and rollback rejection (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: "MRadio"
+            package: "com.mradio.app"
+          - app: "NetSpeed"
+            package: "com.netspeed.app"
+          - app: "PBar"
+            package: "com.n2k02.pbar"
+    env:
+      APK_REPOSITORY: N2K02/${{ matrix.app }}
+      APK_PACKAGE: ${{ matrix.package }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable KVM access for the hosted emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check in-place installation and data continuity
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash .github/scripts/legacy-install-smoke.sh
+      - name: Preserve install verification
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: in-place-install-${{ matrix.app }}
+          path: ${{ runner.temp }}/legacy-install/*.txt
