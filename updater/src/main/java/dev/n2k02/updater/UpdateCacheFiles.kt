@@ -5,6 +5,8 @@ import java.security.MessageDigest
 
 /** Names, reuse and pruning of APK files in the app-private update cache. */
 internal object UpdateCacheFiles {
+    const val MAX_BYTES = 1024L * 1024L * 1024L
+
     fun partialName(release: UpdateRelease): String = "partial-${key(release)}.part"
     fun verifiedName(release: UpdateRelease): String = "verified-${key(release)}.apk"
 
@@ -43,4 +45,20 @@ internal object UpdateCacheFiles {
         file.isFile && file.length() > 0L &&
             (release.apkSize == null || file.length() == release.apkSize) &&
             sha256(file).equals(release.sha256, ignoreCase = true)
+
+    /**
+     * The release's APK when every byte is already here, checked earlier or not. Files that can't
+     * become it are removed: a damaged APK, and a partial that is as long as the release or longer
+     * but holds other bytes. An unfinished partial stays, to be resumed.
+     */
+    fun complete(directory: File, release: UpdateRelease): File? {
+        val verified = File(directory, verifiedName(release))
+        if (matches(verified, release)) return verified
+        verified.delete()
+        val partial = File(directory, partialName(release))
+        if (partial.length() >= MAX_BYTES) partial.delete()
+        if (matches(partial, release)) return partial
+        if (release.apkSize != null && partial.length() >= release.apkSize) partial.delete()
+        return null
+    }
 }
