@@ -23,6 +23,9 @@ Private, reusable Android in-app updater for N2K02 apps, based on the existing m
 - Retry HTTP 408/502/503/504, socket timeouts, dropped connections and unexpected EOF up to three times
   with bounded backoff. Rate limits (403/429), bad checksums, invalid package names
   and untrusted signing certificates never trigger automatic retries.
+- An APK that is already complete on the phone, checked before or not, is rehashed and
+  verified without any request. This covers a connection or app that ended after the last
+  byte. A full-length partial with other bytes is removed and downloaded once.
 - Transient HTTP errors leave partial APK bytes intact; ignored or malformed Range
   responses restart at offset zero to prevent file corruption.
 - Download logs use the `N2K02Updater` tag and include only the server hostname,

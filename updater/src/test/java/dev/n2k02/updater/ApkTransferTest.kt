@@ -1,0 +1,168 @@
+package dev.n2k02.updater
+
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+/** The whole download path against a real HTTP server that answers Range requests like GitHub does. */
+class ApkTransferTest {
+    private val apk = ByteArray(300_000) { (it * 31 + it / 7).toByte() }
+    private val directory: File = Files.createTempDirectory("updates").toFile()
+    private val ranges = java.util.Collections.synchronizedList(mutableListOf<String?>())
+    private val sent = AtomicLong()
+    private val bytesSent get() = sent.get()
+    private var verified = 0
+    private val server = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+
+    @Before fun start() {
+        thread(isDaemon = true) {
+            while (!server.isClosed) runCatching { server.accept().use(::answer) }
+        }
+    }
+
+    @After fun stop() {
+        server.close()
+        directory.deleteRecursively()
+    }
+
+    // Plain sockets: the JDK's own HTTP server is not on the classpath of Android unit tests.
+    private fun answer(socket: Socket) {
+        val request = generateSequence(socket.getInputStream().bufferedReader()::readLine).takeWhile { it.isNotEmpty() }.toList()
+        val range = request.firstOrNull { it.startsWith("Range:", ignoreCase = true) }?.substringAfter(':')?.trim()
+        ranges += range
+        val from = range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+        val out = socket.getOutputStream()
+        fun head(status: String, length: Int, contentRange: String?) = out.write(buildString {
+            append("HTTP/1.1 $status\r\nContent-Length: $length\r\nConnection: close\r\n")
+            if (contentRange != null) append("Content-Range: $contentRange\r\n")
+            append("\r\n")
+        }.toByteArray())
+        if (range != null && from >= apk.size) {
+            head("416 Range Not Satisfiable", 0, "bytes */${apk.size}")
+        } else {
+            sent.addAndGet((apk.size - from).toLong())
+            if (range == null) head("200 OK", apk.size, null)
+            else head("206 Partial Content", apk.size - from, "bytes $from-${apk.size - 1}/${apk.size}")
+            out.write(apk, from, apk.size - from)
+        }
+        out.flush()
+    }
+
+    private fun release(size: Long? = apk.size.toLong(), content: ByteArray = apk) = UpdateRelease(
+        tag = "v2.0", versionCode = 20, notes = emptyList(),
+        apkUrl = "http://127.0.0.1:${server.localPort}/app.apk", apkSize = size,
+        sha256 = MessageDigest.getInstance("SHA-256").digest(content).joinToString("") { "%02x".format(it) },
+        experimental = false,
+    )
+
+    private fun fetch(
+        release: UpdateRelease, progress: MutableList<Float?> = mutableListOf(), verify: (File) -> Unit = { verified++ },
+    ): File = runBlocking {
+        ApkTransfer(directory, open = { url, from ->
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                if (from != null) setRequestProperty("Range", "bytes=$from-")
+            }
+        }, verify = verify).fetch(release) { progress += it }
+    }
+
+    private fun partial(release: UpdateRelease, bytes: ByteArray) =
+        File(directory, UpdateCacheFiles.partialName(release)).apply { writeBytes(bytes) }
+
+    @Test fun aFreshDownloadIsStoredAndVerifiedOnce() {
+        val file = fetch(release())
+        assertArrayEquals(apk, file.readBytes())
+        assertEquals(1, verified)
+        assertEquals(apk.size.toLong(), bytesSent)
+    }
+
+    @Test fun anInterruptedDownloadContinuesWhereItStopped() {
+        val release = release()
+        partial(release, apk.copyOf(120_000))
+        assertArrayEquals(apk, fetch(release).readBytes())
+        assertEquals(listOf<String?>("bytes=120000-"), ranges)
+        assertEquals(apk.size - 120_000L, bytesSent)
+    }
+
+    /** The connection or the app can end after the last byte but before the file is checked. */
+    @Test fun aCompletePartialIsNotDownloadedAgain() {
+        for (size in listOf(apk.size.toLong(), null)) {
+            val release = release(size)
+            val partial = partial(release, apk)
+            val progress = mutableListOf<Float?>()
+            val file = fetch(release, progress)
+            assertArrayEquals(apk, file.readBytes())
+            assertFalse(partial.exists())
+            assertEquals("No byte is fetched twice (size known: ${size != null})", 0L, bytesSent)
+            assertTrue("The server isn't even asked", ranges.isEmpty())
+            assertEquals(1f, progress.last())
+            file.delete()
+        }
+        assertEquals("Still checked before it can be installed", 2, verified)
+    }
+
+    @Test fun aCompletePartialWithDamagedBytesStartsOver() {
+        val release = release()
+        partial(release, apk.copyOf().also { it[5] = (it[5] + 1).toByte() })
+        assertArrayEquals(apk, fetch(release).readBytes())
+        assertEquals("One plain download, no useless range request", listOf<String?>(null), ranges)
+    }
+
+    @Test fun aPartialLongerThanTheReleaseStartsOver() {
+        val release = release()
+        partial(release, apk + 1)
+        assertArrayEquals(apk, fetch(release).readBytes())
+        assertEquals(listOf<String?>(null), ranges)
+    }
+
+    @Test fun aCompletePartialThatIsNoUpdateIsRefusedAndRemoved() {
+        val release = release()
+        val partial = partial(release, apk)
+        try {
+            fetch(release) { throw IOException("APK package name mismatch") }
+            fail("must not be accepted")
+        } catch (error: IOException) {
+            assertEquals("APK package name mismatch", error.message)
+        }
+        assertFalse(partial.exists())
+        assertFalse(File(directory, UpdateCacheFiles.verifiedName(release)).exists())
+        assertEquals(0L, bytesSent)
+    }
+
+    @Test fun aVerifiedApkIsReusedAndADamagedOneReplaced() {
+        val release = release()
+        val stored = fetch(release)
+        fetch(release)
+        assertEquals("The second time comes from the phone", apk.size.toLong(), bytesSent)
+        stored.writeBytes(apk.copyOf(1_000))
+        assertArrayEquals(apk, fetch(release).readBytes())
+        assertEquals(2L * apk.size, bytesSent)
+    }
+
+    @Test fun wrongBytesFromTheServerNeverStay() {
+        val release = release(content = apk.copyOf().also { it[0] = 99 })
+        try {
+            fetch(release)
+            fail("must not be accepted")
+        } catch (error: IOException) {
+            assertEquals("APK checksum mismatch", error.message)
+        }
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
+    }
+}
