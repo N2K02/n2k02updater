@@ -17,11 +17,11 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("androidx.core:core:1.19.1")
+    implementation("androidx.core:core:1.20.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20260814")
-    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
-    implementation("androidx.compose.material3:material3:1.6.0-alpha01")
+    testImplementation("org.json:json:20261213")
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.animation:animation")
