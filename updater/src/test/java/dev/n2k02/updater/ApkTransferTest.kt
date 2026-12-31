@@ -12,6 +12,9 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -84,6 +87,34 @@ class ApkTransferTest {
 
     private fun partial(release: UpdateRelease, bytes: ByteArray) =
         File(directory, UpdateCacheFiles.partialName(release)).apply { writeBytes(bytes) }
+
+    @Test fun cancellationPreservesOnlyPartialAndRetryResumesAtExactByte() {
+        val release = release()
+        runBlocking {
+            val attempt = async {
+                val self = coroutineContext[Job]!!
+                ApkTransfer(directory, open = { url, from ->
+                    (URL(url).openConnection() as HttpURLConnection).apply {
+                        if (from != null) setRequestProperty("Range", "bytes=$from-")
+                    }
+                }, verify = { verified++ }).fetch(release) { progress ->
+                    if (progress != null && progress > 0f) self.cancel()
+                }
+            }
+            try {
+                attempt.await()
+                fail("cancelled attempt must not complete")
+            } catch (_: CancellationException) { }
+        }
+        val partial = File(directory, UpdateCacheFiles.partialName(release))
+        val offset = partial.length()
+        assertTrue(offset in 1 until apk.size.toLong())
+        assertFalse(File(directory, UpdateCacheFiles.verifiedName(release)).exists())
+        assertEquals(0, verified)
+        assertArrayEquals(apk, fetch(release).readBytes())
+        assertEquals(listOf<String?>(null, "bytes=$offset-"), ranges)
+        assertEquals(1, verified)
+    }
 
     @Test fun aFreshDownloadIsStoredAndVerifiedOnce() {
         val file = fetch(release())
