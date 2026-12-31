@@ -274,6 +274,8 @@ internal class ApkTransfer(
             } finally {
                 synchronized(progress) { acceptProgress = false }
             }
+            // Fixed enum only; no URL, headers, file names or transport exception text.
+            log("ARNE transfer outcome: ${result.name}")
             if (result == ArneApkOutcome.Cancelled) {
                 runCatching { enforceArneScope(scope, cap) }
                 throw CancellationException("ARNE transfer cancelled")

@@ -3,20 +3,12 @@ import hashlib
 import http.server
 import json
 import pathlib
+import os
 import re
 import ssl
 import sys
 
 directory = pathlib.Path(sys.argv[1])
-asset = (directory / "update.apk").read_bytes()
-assert 0 < len(asset) < 512 * 1024 * 1024
-digest = hashlib.sha256(asset).hexdigest()
-etag = '"' + digest + '"'
-manifest = json.dumps({"tag_name": "v2", "draft": False, "prerelease": False,
-                       "body": "Version code: 2\nSynthetic test fixture",
-                       "assets": [{"name": "update.apk",
-                                   "browser_download_url": "https://github.com/example/arne-smoke.invalid/releases/download/v2/update.apk",
-                                   "size": len(asset), "digest": "sha256:" + digest}]}).encode()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -69,7 +61,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             print(f"FIXTURE_RANGE_OK {start} {end}", flush=True)
 
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 18443), Handler)
+# Production core permits only standard TLS port 443. The isolated CI process
+# binds loopback only, then immediately drops temporary bind privileges back to
+# the runner before reading the synthetic APK/certificates or handling requests.
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), Handler)
+if os.geteuid() == 0:
+    uid, gid = int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"])
+    assert uid != 0 and gid != 0
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+    assert os.geteuid() == uid and os.getegid() == gid
+asset = (directory / "update.apk").read_bytes()
+assert 0 < len(asset) < 512 * 1024 * 1024
+digest = hashlib.sha256(asset).hexdigest()
+etag = '"' + digest + '"'
+manifest = json.dumps({"tag_name": "v2", "draft": False, "prerelease": False,
+                       "body": "Version code: 2\nSynthetic test fixture",
+                       "assets": [{"name": "update.apk",
+                                   "browser_download_url": "https://github.com/example/arne-smoke.invalid/releases/download/v2/update.apk",
+                                   "size": len(asset), "digest": "sha256:" + digest}]}).encode()
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(directory / "server.pem", directory / "server.key")
 server.socket = context.wrap_socket(server.socket, server_side=True)

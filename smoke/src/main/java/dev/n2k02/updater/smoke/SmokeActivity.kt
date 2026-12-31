@@ -9,7 +9,7 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 private const val FIXTURE_REPOSITORY = "example/arne-smoke.invalid"
-private const val FIXTURE_ORIGIN = "https://10.0.2.2:18443"
+private const val FIXTURE_ORIGIN = "https://10.0.2.2"
 private const val FIXTURE_METADATA = "$FIXTURE_ORIGIN/repos/$FIXTURE_REPOSITORY/releases/latest"
 private const val PARSED_FIXTURE_ASSET = "https://github.com/$FIXTURE_REPOSITORY/releases/download/v2/update.apk"
 

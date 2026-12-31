@@ -132,7 +132,7 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
     // independently request its update and perform a real signed APK transfer.
     private void verifyFixtureTls(Network wifi) throws Exception {
         HttpsURLConnection c = (HttpsURLConnection) wifi.openConnection(
-                new URL("https://10.0.2.2:18443/repos/example/arne-smoke.invalid/releases/latest"));
+                new URL("https://10.0.2.2/repos/example/arne-smoke.invalid/releases/latest"));
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
         c.setInstanceFollowRedirects(false);
@@ -199,6 +199,9 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
         while (SystemClock.uptimeMillis() < deadline) {
             AccessibilityNodeInfo node = find(ui, text);
             if (node != null) return node;
+            if ("Install update".equals(text) && find(ui, "Retry download") != null) {
+                throw new AssertionError("Actual update failed after selecting ARNE");
+            }
             long now = SystemClock.uptimeMillis();
             if (scroll && now >= nextScroll) {
                 if (!scrollOnce(ui, direction)) direction = !direction;

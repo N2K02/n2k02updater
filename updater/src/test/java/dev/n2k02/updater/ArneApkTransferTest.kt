@@ -140,7 +140,12 @@ class ArneApkTransferTest {
             ArneApkOutcome.StorageFailure, ArneApkOutcome.InternalFailure)
         for ((i, outcome) in outcomes.withIndex()) {
             val r = release(code = 100L + i)
-            val err = failFetch { transfer(ArneApkTransferPort { _, _ -> outcome }).fetch(r) }
+            val diagnostic = mutableListOf<String>()
+            val actual = ApkTransfer(folder.root, ::legacy, {}, log = { diagnostic += it },
+                acceleration = ArneAcceleration(ArneApkTransferPort { _, _ -> outcome }))
+            val err = failFetch { actual.fetch(r) }
+            assertEquals(listOf("ARNE transfer outcome: ${outcome.name}"), diagnostic)
+            assertFalse(diagnostic.any { it.contains(r.apkUrl) || it.contains(hash) })
             assertFalse(outcome.name, DownloadRetryPolicy.shouldRetry(err, 0))
             assertFalse(File(folder.root, UpdateCacheFiles.verifiedName(r)).exists())
         }
