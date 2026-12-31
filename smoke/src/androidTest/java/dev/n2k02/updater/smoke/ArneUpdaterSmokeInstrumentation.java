@@ -4,6 +4,12 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.Intent;
+import android.content.Context;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.LinkProperties;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -11,8 +17,14 @@ import android.util.Log;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import javax.net.ssl.HttpsURLConnection;
+import java.net.URL;
+import java.io.InputStream;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Real accessibility clicks on the signed, minified fixture app; no AndroidX test runner. */
 public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
@@ -35,11 +47,18 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
             if (!PACKAGE.equals(getTargetContext().getPackageName())) {
                 throw new AssertionError("Unexpected test target");
             }
+            Network wifi = awaitValidatedWifi();
+            verifyFixtureTls(wifi);
             Intent launch = new Intent()
                     .setClassName(PACKAGE, PACKAGE + ".SmokeActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             startActivitySync(launch);
             ui = getUiAutomation();
+            AccessibilityServiceInfo service = ui.getServiceInfo();
+            service.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                    | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                    | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            ui.setServiceInfo(service);
             click(ui, awaitVisible(ui, ACCELERATE, 90_000, true, true));
             awaitVisible(ui, "Accelerated Wi-Fi download?", 10_000, false, true);
             click(ui, awaitVisible(ui, "Accelerate", 10_000, false, true));
@@ -59,7 +78,7 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
         } catch (Throwable failure) {
             Log.e(TAG, "ARNE_UPDATER_SMOKE_FAILED", failure);
             if (ui != null) {
-                try { logBoundedFixtureLabels(ui); }
+                try { logBoundedFixtureTree(ui); }
                 catch (RuntimeException ignored) { /* Original failure must still be reported. */ }
             }
             Bundle failed = testStatus();
@@ -82,18 +101,84 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
         return status;
     }
 
+    // The smoke must use a genuinely validated unmetered Wi-Fi default route, just
+    // as the shipped core does. Never alter production eligibility to appease CI.
+    private Network awaitValidatedWifi() {
+        ConnectivityManager cm = (ConnectivityManager) getTargetContext()
+                .getSystemService(Context.CONNECTIVITY_SERVICE);
+        long until = SystemClock.uptimeMillis() + 60_000;
+        String previous = "";
+        while (SystemClock.uptimeMillis() < until) {
+            Network active = cm.getActiveNetwork();
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            LinkProperties links = active == null ? null : cm.getLinkProperties(active);
+            boolean wifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            boolean valid = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            boolean unmetered = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    && !cm.isActiveNetworkMetered();
+            boolean clean = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    && links != null && links.getHttpProxy() == null && cm.getDefaultProxy() == null;
+            String state = "wifi=" + wifi + ", validated=" + valid + ", unmetered=" + unmetered + ", noVpnProxy=" + clean;
+            if (!state.equals(previous)) Log.i(TAG, "Synthetic emulator route: " + state);
+            previous = state;
+            if (wifi && valid && unmetered && clean) return active;
+            SystemClock.sleep(500);
+        }
+        throw new AssertionError("Fixture emulator default Wi-Fi not eligible: " + previous);
+    }
+
+    // Exercise exact platform HTTPS trust and the fixture host alias over the same
+    // Wi-Fi route before launching the real UI. Discard metadata; the app must
+    // independently request its update and perform a real signed APK transfer.
+    private void verifyFixtureTls(Network wifi) throws Exception {
+        HttpsURLConnection c = (HttpsURLConnection) wifi.openConnection(
+                new URL("https://10.0.2.2:18443/stable.json"));
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(8000);
+        c.setInstanceFollowRedirects(false);
+        c.setRequestProperty("User-Agent", "ARNE-smoke-preflight");
+        try {
+            if (c.getResponseCode() != 200) throw new AssertionError("Fixture TLS response " + c.getResponseCode());
+            int total = 0, count;
+            byte[] buf = new byte[4096];
+            try (InputStream input = c.getInputStream()) {
+                while ((count = input.read(buf)) != -1) {
+                    total += count;
+                    if (total > 65536) throw new AssertionError("Oversize synthetic manifest");
+                }
+            }
+            if (total == 0) throw new AssertionError("Empty synthetic manifest");
+            Log.i(TAG, "Synthetic fixture Wi-Fi TLS verified; app update not yet tested");
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static boolean fixturePackage(CharSequence pkg) {
+        return pkg != null && (PACKAGE.contentEquals(pkg) || (PACKAGE + ".test").contentEquals(pkg));
+    }
+
     private static boolean matches(AccessibilityNodeInfo node, String text) {
-        return node.isVisibleToUser()
-                && PACKAGE.contentEquals(node.getPackageName() == null ? "" : node.getPackageName())
+        CharSequence pkg = node.getPackageName();
+        return node.isVisibleToUser() && (pkg == null || pkg.length() == 0 || fixturePackage(pkg))
                 && (text.contentEquals(node.getText() == null ? "" : node.getText())
                     || text.contentEquals(node.getContentDescription() == null ? "" : node.getContentDescription()));
     }
 
+    private static List<AccessibilityNodeInfo> roots(UiAutomation ui) {
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        AccessibilityNodeInfo active = ui.getRootInActiveWindow();
+        if (active != null && fixturePackage(active.getPackageName())) roots.add(active);
+        for (AccessibilityWindowInfo window : ui.getWindows()) {
+            if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = window.getRoot();
+            if (root != null && fixturePackage(root.getPackageName())) roots.add(root);
+        }
+        return roots;
+    }
+
     private static AccessibilityNodeInfo find(UiAutomation ui, String text) {
-        AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-        if (root == null) return null;
-        ArrayDeque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
-        pending.add(root);
+        ArrayDeque<AccessibilityNodeInfo> pending = new ArrayDeque<>(roots(ui));
         int inspected = 0;
         while (!pending.isEmpty() && inspected++ < NODE_LIMIT) {
             AccessibilityNodeInfo node = pending.remove();
@@ -125,17 +210,14 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
     }
 
     private static boolean scrollOnce(UiAutomation ui, boolean forward) {
-        AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-        if (root == null) return false;
-        ArrayDeque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
-        pending.add(root);
+        ArrayDeque<AccessibilityNodeInfo> pending = new ArrayDeque<>(roots(ui));
         int inspected = 0;
         int action = forward ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                              : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
         while (!pending.isEmpty() && inspected++ < NODE_LIMIT) {
             AccessibilityNodeInfo node = pending.remove();
             if (node.isVisibleToUser() && node.isScrollable()
-                    && PACKAGE.contentEquals(node.getPackageName() == null ? "" : node.getPackageName())
+                    && (node.getPackageName() == null || node.getPackageName().length() == 0 || fixturePackage(node.getPackageName()))
                     && node.performAction(action)) return true;
             for (int i = 0; i < node.getChildCount(); i++) {
                 AccessibilityNodeInfo child = node.getChild(i);
@@ -172,19 +254,28 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
         }
     }
 
-    private static void logBoundedFixtureLabels(UiAutomation ui) {
-        // The only app under test is the synthetic fixture, never a user's phone.
-        // Restrict diagnostics to known public fixture labels rather than arbitrary text.
-        String[] labels = { ACCELERATE, "Accelerated Wi-Fi download?", "Accelerate",
-                "Install update", "Ready to install", "Download update", "Check for updates",
-                "Download or verification failed", "Cancel download" };
-        StringBuilder visible = new StringBuilder();
-        for (String label : labels) {
-            if (find(ui, label) != null) {
-                if (visible.length() > 0) visible.append(", ");
-                visible.append(label);
+    private static void logBoundedFixtureTree(UiAutomation ui) {
+        // Synthetic fixture app only; no user phone, no other app text.
+        AccessibilityNodeInfo active = ui.getRootInActiveWindow();
+        Log.i(TAG, "Synthetic fixture active root package=" +
+                (active == null ? "none" : active.getPackageName()));
+        List<AccessibilityNodeInfo> appRoots = roots(ui);
+        ArrayDeque<AccessibilityNodeInfo> pending = new ArrayDeque<>(appRoots);
+        int inspected = 0, logged = 0;
+        while (!pending.isEmpty() && inspected++ < NODE_LIMIT) {
+            AccessibilityNodeInfo node = pending.remove();
+            CharSequence text = node.getText();
+            if (text == null) text = node.getContentDescription();
+            if (text != null && text.length() > 0 && logged++ < 20) {
+                String value = text.toString().replace('\n', ' ');
+                Log.i(TAG, "Synthetic fixture node visible=" + node.isVisibleToUser()
+                        + " text=" + value.substring(0, Math.min(100, value.length())));
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) pending.add(child);
             }
         }
-        Log.i(TAG, "Synthetic fixture visible labels: " + visible);
+        Log.i(TAG, "Synthetic fixture accessibility appRoots=" + appRoots.size() + " nodes=" + inspected);
     }
 }

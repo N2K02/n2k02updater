@@ -50,8 +50,13 @@ done
 curl --fail --silent --cacert "$fixture/ca.pem" https://127.0.0.1:18443/stable.json >/dev/null
 adb="$sdk/platform-tools/adb"
 test "$("$adb" shell getconf PAGE_SIZE | tr -d '\r')" = "$page_size"
+# CI-only isolated emulator: use the actual simulated Wi-Fi route, not cellular/ADB tunnelling.
 "$adb" shell svc wifi enable
+"$adb" shell svc data disable
+"$adb" shell cmd wifi connect-network AndroidWifi open || true
+"$adb" shell svc power stayon true
 "$adb" shell input keyevent 82
+"$adb" shell cmd wifi status || true
 "$adb" logcat -c
 smoke_status=0
 gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :updater:verifyArneConsumerRelease --stacktrace || smoke_status=$?
@@ -73,6 +78,7 @@ PYREPORT
 
 if [ "$smoke_status" -ne 0 ] || [ "$report_status" -ne 0 ] ||
    ! grep -F 'ARNE_UPDATER_NATIVE_OK' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
+   ! grep -Fx 'FIXTURE_MANIFEST_OK client=updater' "$RUNNER_TEMP/arne-updater-fixture.log" ||
    ! grep -E 'FIXTURE_RANGE_OK [0-9]+ [1-9][0-9]{3,}$' "$RUNNER_TEMP/arne-updater-fixture.log"; then
   echo "Synthetic fixture smoke failed: Gradle=$smoke_status report=$report_status"
   grep -E 'UpdaterArneSmoke|AndroidRuntime: (FATAL EXCEPTION|java\.|Caused by:)' \

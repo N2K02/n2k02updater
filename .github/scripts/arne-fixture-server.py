@@ -31,6 +31,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/stable.json":
             self.respond(200, manifest, {"Content-Type": "application/json"})
+            # Only these fixed, synthetic client names are logged. The actual app
+            # request must be distinct from the instrumentation TLS preflight.
+            agent = self.headers.get("User-Agent", "")
+            if agent == "N2K02Updater-Android":
+                print("FIXTURE_MANIFEST_OK client=updater", flush=True)
+            elif agent == "ARNE-smoke-preflight":
+                print("FIXTURE_MANIFEST_OK client=preflight", flush=True)
             return
         if self.path != "/update.apk":
             self.respond(404, b"")
