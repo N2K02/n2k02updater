@@ -5,13 +5,56 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import dev.n2k02.updater.*
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+
+private const val FIXTURE_REPOSITORY = "example/arne-smoke.invalid"
+private const val FIXTURE_ORIGIN = "https://10.0.2.2:18443"
+private const val FIXTURE_METADATA = "$FIXTURE_ORIGIN/repos/$FIXTURE_REPOSITORY/releases/latest"
+private const val PARSED_FIXTURE_ASSET = "https://github.com/$FIXTURE_REPOSITORY/releases/download/v2/update.apk"
+
+/**
+ * Non-shipped signed smoke host only. Use the controller's existing explicit source
+ * injection and actual GitHub release parser; no override of production endpoint,
+ * no legacy manifest fallback, no proxy/hostname-verification bypass. Only the
+ * known synthetic asset's URL is mapped back to the isolated HTTPS fixture.
+ */
+private class FixtureReleaseSource : GitHubReleaseSource() {
+    override fun latest(config: UpdateConfig): UpdateRelease? {
+        check(config.repository == FIXTURE_REPOSITORY && !config.experimentalEnabled && config.releaseTrack == null)
+        val connection = URL(FIXTURE_METADATA).openConnection() as HttpsURLConnection
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 8_000
+        connection.instanceFollowRedirects = false
+        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        connection.setRequestProperty("User-Agent", "N2K02Updater-Android")
+        try {
+            check(connection.responseCode == 200)
+            val json = connection.inputStream.bufferedReader().use { reader ->
+                val buffer = CharArray(65537)
+                var offset = 0
+                while (offset < buffer.size) {
+                    val count = reader.read(buffer, offset, buffer.size - offset)
+                    if (count == -1) break
+                    offset += count
+                }
+                check(offset in 1..65536)
+                String(buffer, 0, offset)
+            }
+            val parsed = GitHubReleaseSource.parseRelease(json, config.installedVersionCode,
+                repository = config.repository) ?: return null
+            check(parsed.apkUrl == PARSED_FIXTURE_ASSET)
+            return parsed.copy(apkUrl = "$FIXTURE_ORIGIN/update.apk")
+        } finally { connection.disconnect() }
+    }
+}
 
 class SmokeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val config = UpdateConfig("example/arne-smoke.invalid", packageName, 1L)
+        val config = UpdateConfig(FIXTURE_REPOSITORY, packageName, 1L)
         val controller = UpdaterController(applicationContext, config,
-            publishedSource = PublishedUpdateSource("https://10.0.2.2:18443"),
+            releaseSource = FixtureReleaseSource(),
             offerPreferences = getSharedPreferences("synthetic-update", MODE_PRIVATE))
         setContent {
             MaterialTheme {

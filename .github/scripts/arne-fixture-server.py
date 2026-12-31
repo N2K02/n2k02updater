@@ -12,9 +12,11 @@ asset = (directory / "update.apk").read_bytes()
 assert 0 < len(asset) < 512 * 1024 * 1024
 digest = hashlib.sha256(asset).hexdigest()
 etag = '"' + digest + '"'
-manifest = json.dumps({"tag": "v2", "versionCode": 2, "notes": ["Synthetic test fixture"],
-                       "apkUrl": "https://10.0.2.2:18443/update.apk", "apkSize": len(asset),
-                       "sha256": digest}).encode()
+manifest = json.dumps({"tag_name": "v2", "draft": False, "prerelease": False,
+                       "body": "Version code: 2\nSynthetic test fixture",
+                       "assets": [{"name": "update.apk",
+                                   "browser_download_url": "https://github.com/example/arne-smoke.invalid/releases/download/v2/update.apk",
+                                   "size": len(asset), "digest": "sha256:" + digest}]}).encode()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -29,7 +31,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/stable.json":
+        if self.path == "/repos/example/arne-smoke.invalid/releases/latest":
             self.respond(200, manifest, {"Content-Type": "application/json"})
             # Only these fixed, synthetic client names are logged. The actual app
             # request must be distinct from the instrumentation TLS preflight.
@@ -51,14 +53,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not 0 <= start <= end < len(asset):
             self.respond(416, b"")
             return
-        if self.headers.get("If-Match", etag) != etag or self.headers.get("If-Range", etag) != etag:
+        # Exact published core contract: one-byte proof has no validator.
+        # All real segments must carry the learned strong If-Range; mismatches
+        # are rejected. Ordinary un-ranged fallback remains forbidden.
+        proof = start == end == 0 and self.headers.get("If-Range") is None
+        if not proof and self.headers.get("If-Range") != etag:
             self.respond(412, b"")
             return
         self.respond(206, asset[start:end + 1], {
             "ETag": etag, "Content-Range": f"bytes {start}-{end}/{len(asset)}",
             "Accept-Ranges": "bytes", "Content-Type": "application/vnd.android.package-archive"
         })
-        print(f"FIXTURE_RANGE_OK {start} {end}", flush=True)
+        if proof:
+            print("FIXTURE_PROBE_OK", flush=True)
+        else:
+            print(f"FIXTURE_RANGE_OK {start} {end}", flush=True)
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 18443), Handler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

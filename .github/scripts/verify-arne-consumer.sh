@@ -44,10 +44,10 @@ python3 -u .github/scripts/arne-fixture-server.py "$fixture" > "$RUNNER_TEMP/arn
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 for i in $(seq 20); do
-  curl --fail --silent --cacert "$fixture/ca.pem" https://127.0.0.1:18443/stable.json >/dev/null && break
+  curl --fail --silent --cacert "$fixture/ca.pem" https://127.0.0.1:18443/repos/example/arne-smoke.invalid/releases/latest >/dev/null && break
   kill -0 "$server"; sleep 1
 done
-curl --fail --silent --cacert "$fixture/ca.pem" https://127.0.0.1:18443/stable.json >/dev/null
+curl --fail --silent --cacert "$fixture/ca.pem" https://127.0.0.1:18443/repos/example/arne-smoke.invalid/releases/latest >/dev/null
 adb="$sdk/platform-tools/adb"
 test "$("$adb" shell getconf PAGE_SIZE | tr -d '\r')" = "$page_size"
 # CI-only isolated emulator: use the actual simulated Wi-Fi route, not cellular/ADB tunnelling.
@@ -79,6 +79,7 @@ PYREPORT
 if [ "$smoke_status" -ne 0 ] || [ "$report_status" -ne 0 ] ||
    ! grep -F 'ARNE_UPDATER_NATIVE_OK' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
    ! grep -Fx 'FIXTURE_MANIFEST_OK client=updater' "$RUNNER_TEMP/arne-updater-fixture.log" ||
+   ! grep -Fx 'FIXTURE_PROBE_OK' "$RUNNER_TEMP/arne-updater-fixture.log" ||
    ! grep -E 'FIXTURE_RANGE_OK [0-9]+ [1-9][0-9]{3,}$' "$RUNNER_TEMP/arne-updater-fixture.log"; then
   echo "Synthetic fixture smoke failed: Gradle=$smoke_status report=$report_status"
   grep -E 'UpdaterArneSmoke|AndroidRuntime: (FATAL EXCEPTION|java\.|Caused by:)' \

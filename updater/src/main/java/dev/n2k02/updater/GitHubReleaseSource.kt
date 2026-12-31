@@ -10,11 +10,12 @@ import org.json.JSONArray
  * Public GitHub Releases adapter. No GitHub token is embedded in consuming apps.
  * Both stable releases and experimental prereleases are read directly without a token.
  */
-class GitHubReleaseSource(
+open class GitHubReleaseSource(
     private val connectTimeoutMs: Int = 10_000,
     private val readTimeoutMs: Int = 15_000,
 ) {
-    fun latest(config: UpdateConfig): UpdateRelease? {
+    /** Consumers may supply a release source explicitly; the default remains public GitHub Releases. */
+    open fun latest(config: UpdateConfig): UpdateRelease? {
         if (config.releaseTrack != null) {
             // Fail closed: never use /latest or legacy unscoped releases for a tracked APK.
             val releases = fetchReleases(config.repository, latest = false) ?: return null
