@@ -37,4 +37,9 @@ class DownloadResumePolicyTest {
         assertFalse(DownloadResumePolicy.canAppend(4096L, 206, null))
         assertFalse(DownloadResumePolicy.canAppend(4096L, 206, "bytes 4096-8191/1099511627776"))
     }
+    @Test fun rangeTotalMustMatchKnownReleaseSize() {
+        assertTrue(DownloadResumePolicy.canAppend(4096L, 206, "bytes 4096-8191/16384", 16384L))
+        assertFalse(DownloadResumePolicy.canAppend(4096L, 206, "bytes 4096-8191/16384", 32768L))
+        assertTrue(DownloadResumePolicy.shouldResetPartial(206, "bytes 4096-8191/16384", 4096L, 32768L))
+    }
 }
