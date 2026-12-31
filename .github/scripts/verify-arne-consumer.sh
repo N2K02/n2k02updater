@@ -56,7 +56,27 @@ test "$("$adb" shell getconf PAGE_SIZE | tr -d '\r')" = "$page_size"
 smoke_status=0
 gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :updater:verifyArneConsumerRelease --stacktrace || smoke_status=$?
 "$adb" logcat -d > "$RUNNER_TEMP/arne-updater-logcat.txt"
-test "$smoke_status" = 0
-grep -F "ARNE_UPDATER_NATIVE_OK" "$RUNNER_TEMP/arne-updater-logcat.txt"
-# Genuine exact-range payload request, not simply the one-byte preflight.
-grep -E 'FIXTURE_RANGE_OK [0-9]+ [1-9][0-9]{3,}$' "$RUNNER_TEMP/arne-updater-fixture.log"
+report_status=0
+python3 - smoke/build/reports/androidTests/connected/release <<'PYREPORT' || report_status=$?
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+index = root / "index.html"
+assert index.is_file(), "Missing actual instrumentation test report"
+text = index.read_text()
+counts = {kind: int(value) for value, kind in re.findall(
+    r'<div class="counter">\s*(\d+)\s*</div>\s*<p>\s*(tests|failures|skipped)\s*</p>', text)}
+print("Actual instrumentation report:", counts)
+assert counts == {"tests": 1, "failures": 0, "skipped": 0}, counts
+assert any("realUpdatePageDownloadsAndVerifiesSyntheticSignedNewerApk" in p.read_text()
+           for p in root.rglob("*.html")), "The intended actual test was not reported"
+PYREPORT
+
+if [ "$smoke_status" -ne 0 ] || [ "$report_status" -ne 0 ] ||
+   ! grep -F 'ARNE_UPDATER_NATIVE_OK' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
+   ! grep -E 'FIXTURE_RANGE_OK [0-9]+ [1-9][0-9]{3,}$' "$RUNNER_TEMP/arne-updater-fixture.log"; then
+  echo "Synthetic fixture smoke failed: Gradle=$smoke_status report=$report_status"
+  grep -E 'UpdaterArneSmoke|AndroidRuntime: (FATAL EXCEPTION|java\.|Caused by:)' \
+    "$RUNNER_TEMP/arne-updater-logcat.txt" | tail -80 || true
+  tail -40 "$RUNNER_TEMP/arne-updater-fixture.log"
+  exit 1
+fi
