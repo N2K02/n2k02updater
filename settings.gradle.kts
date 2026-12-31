@@ -1,4 +1,16 @@
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+// Environment variables provided by Actions may exist but be empty when a secret
+// is absent. Provider.orElse alone does not treat an empty string as absent.
+fun nonBlankCredential(preferred: String?, fallback: String?): String? =
+    preferred?.takeIf { it.isNotBlank() } ?: fallback?.takeIf { it.isNotBlank() }
+
+// Configuration-time regression checks use synthetic values only. Never print credentials.
+check(nonBlankCredential("", "fallback") == "fallback")
+check(nonBlankCredential("  ", "fallback") == "fallback")
+check(nonBlankCredential(null, "fallback") == "fallback")
+check(nonBlankCredential("preferred", "fallback") == "preferred")
+check(nonBlankCredential("", "") == null)
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
@@ -14,9 +26,11 @@ dependencyResolutionManagement {
                 maven {
                     url = uri("https://maven.pkg.github.com/N2K02/n2k02NetworkCore")
                     credentials {
-                        username = providers.environmentVariable("GITHUB_ACTOR").orElse("N2K02").get()
-                        password = providers.environmentVariable("N2K02_PACKAGES_TOKEN")
-                            .orElse(providers.environmentVariable("GITHUB_TOKEN")).orNull
+                        username = nonBlankCredential(providers.environmentVariable("GITHUB_ACTOR").orNull, "N2K02")
+                        password = nonBlankCredential(
+                            providers.environmentVariable("N2K02_PACKAGES_TOKEN").orNull,
+                            providers.environmentVariable("GITHUB_TOKEN").orNull,
+                        )
                     }
                 }
             }
