@@ -59,7 +59,7 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
                     | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
                     | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
             ui.setServiceInfo(service);
-            click(ui, awaitVisible(ui, ACCELERATE, 90_000, true, true));
+            click(ui, awaitInitialOffer(ui));
             awaitVisible(ui, "Accelerated Wi-Fi download?", 10_000, false, true);
             click(ui, awaitVisible(ui, "Accelerate", 10_000, false, true));
 
@@ -189,6 +189,36 @@ public final class ArneUpdaterSmokeInstrumentation extends Instrumentation {
             }
         }
         return null;
+    }
+
+    // One real manual retry only if the initial background discovery failed.
+    // We neither inject metadata/state nor retry an accelerated transfer.
+    private static AccessibilityNodeInfo awaitInitialOffer(UiAutomation ui) {
+        long deadline = SystemClock.uptimeMillis() + 90_000;
+        long nextScroll = 0, retryAt = 0;
+        boolean retried = false, direction = true;
+        while (SystemClock.uptimeMillis() < deadline) {
+            AccessibilityNodeInfo accelerated = find(ui, ACCELERATE);
+            if (accelerated != null) return accelerated;
+            AccessibilityNodeInfo retry = find(ui, "Check for updates");
+            long now = SystemClock.uptimeMillis();
+            if (retry != null && find(ui, "Could not check for updates. Try again when you are connected.") != null) {
+                if (!retried) {
+                    retried = true;
+                    retryAt = now + 3_000;
+                    Log.i(TAG, "Retrying actual synthetic GitHub update discovery once");
+                    click(ui, retry);
+                } else if (now >= retryAt) {
+                    throw new AssertionError("Synthetic release discovery failed after bounded manual retry");
+                }
+            }
+            if (now >= nextScroll) {
+                if (!scrollOnce(ui, direction)) direction = !direction;
+                nextScroll = now + 1000;
+            }
+            SystemClock.sleep(250);
+        }
+        throw new AssertionError("Actual fixture update offer not visible");
     }
 
     private static AccessibilityNodeInfo awaitVisible(
