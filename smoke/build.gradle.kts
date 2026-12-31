@@ -19,6 +19,8 @@ android {
             isMinifyEnabled = true
             signingConfig = signingConfigs.getByName("debug") // CI-only synthetic host, never a real product
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Instrumentation APK only: the Error Prone compile-time meta-annotation references a compiler enum.
+            testProguardFiles("instrumentation-r8.pro")
         }
     }
     testBuildType = "release"
