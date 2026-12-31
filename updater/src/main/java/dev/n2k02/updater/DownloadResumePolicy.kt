@@ -4,17 +4,27 @@ package dev.n2k02.updater
 internal object DownloadResumePolicy {
     private val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
 
-    /** A gateway error is retried without destroying valid partial bytes. */
-    fun shouldResetPartial(statusCode: Int, contentRange: String?, offset: Long): Boolean =
-        statusCode == 200 || statusCode == 416 ||
-            (statusCode == 206 && !canAppend(offset, statusCode, contentRange))
+    data class Range(val start: Long, val end: Long, val total: Long)
 
-    fun canAppend(offset: Long, statusCode: Int, contentRange: String?): Boolean {
-        if (offset <= 0 || statusCode != 206) return false
-        val parts = CONTENT_RANGE.matchEntire(contentRange.orEmpty()) ?: return false
-        val start = parts.groupValues[1].toLongOrNull() ?: return false
-        val end = parts.groupValues[2].toLongOrNull() ?: return false
-        val total = parts.groupValues[3].toLongOrNull() ?: return false
-        return start == offset && end >= start && total > end && total <= 1024L * 1024L * 1024L
+    /** A gateway error is retried without destroying valid partial bytes. */
+    fun shouldResetPartial(
+        statusCode: Int, contentRange: String?, offset: Long, expectedSize: Long? = null,
+    ): Boolean = statusCode == 200 || statusCode == 416 ||
+        (statusCode == 206 && !canAppend(offset, statusCode, contentRange, expectedSize))
+
+    fun canAppend(offset: Long, statusCode: Int, contentRange: String?, expectedSize: Long? = null): Boolean =
+        acceptedRange(offset, statusCode, contentRange, expectedSize) != null
+
+    fun acceptedRange(
+        offset: Long, statusCode: Int, contentRange: String?, expectedSize: Long? = null,
+    ): Range? {
+        if (offset <= 0 || statusCode != 206) return null
+        val parts = CONTENT_RANGE.matchEntire(contentRange.orEmpty()) ?: return null
+        val start = parts.groupValues[1].toLongOrNull() ?: return null
+        val end = parts.groupValues[2].toLongOrNull() ?: return null
+        val total = parts.groupValues[3].toLongOrNull() ?: return null
+        if (start != offset || end < start || total <= end || total > UpdateCacheFiles.MAX_BYTES ||
+            (expectedSize != null && total != expectedSize)) return null
+        return Range(start, end, total)
     }
 }
