@@ -54,14 +54,26 @@ class UpdaterController(
     val lastCheckFailed: StateFlow<Boolean> = mutableLastCheckFailed
 
     private var operation: Job? = null
+    private val downloadGeneration = DownloadGeneration()
     private var verifiedFile: File? = null
     private var installerOpened = false
 
     init {
         // Drop APKs of releases that are already installed or no longer offered.
-        val pending = (mutableStatus.value as? UpdateStatus.Available)?.release
         scope.launch(Dispatchers.IO) {
-            runCatching { UpdateCacheFiles.prune(File(appContext.cacheDir, "n2k02-updates"), pending) }
+            UpdateCacheFiles.exclusive {
+                // Read live status only after the active cache transfer has closed;
+                // a pending release can change while this initial cleanup is waiting.
+                val pending = when (val current = mutableStatus.value) {
+                    is UpdateStatus.Available -> current.release
+                    is UpdateStatus.Downloading -> current.release
+                    is UpdateStatus.Ready -> current.release
+                    is UpdateStatus.NeedsInstallPermission -> current.release
+                    is UpdateStatus.Failed -> current.release
+                    else -> null
+                }
+                runCatching { UpdateCacheFiles.prune(File(appContext.cacheDir, "n2k02-updates"), pending) }
+            }
         }
     }
 
@@ -195,6 +207,7 @@ class UpdaterController(
     fun skip(release: UpdateRelease) {
         offerPreferences?.edit()?.putString("skipped", UpdateOfferPolicy.skippedKey(release))?.apply()
         offerCache.clear()
+        downloadGeneration.invalidate()
         operation?.cancel()
         operation = null
         mutableStatus.value = UpdateStatus.Idle
@@ -202,23 +215,35 @@ class UpdaterController(
 
     fun download(release: UpdateRelease) {
         if (!InstalledVersionPolicy.canInstall(liveConfig().installedVersionCode, release.versionCode)) return
-        operation?.cancel()
+        val generation = downloadGeneration.begin()
+        val previous = operation
+        previous?.cancel()
         verifiedFile = null
         installerOpened = false
+        mutableStatus.value = UpdateStatus.Downloading(release, null)
         operation = scope.launch {
-            mutableStatus.value = UpdateStatus.Downloading(release, null)
+            // Let the cancelled operation close any outstanding read and cache
+            // writer before entering the next transfer, without blocking Main.
+            previous?.join()
             try {
-                verifiedFile = downloader.download(release, liveConfig()) { progress ->
-                    mutableStatus.update { UpdateOfferPolicy.progress(it, release, progress) }
+                val file = downloader.download(release, liveConfig()) { progress ->
+                    mutableStatus.update { current ->
+                        downloadGeneration.progress(generation, current, release, progress)
+                    }
                 }
-                mutableStatus.value = UpdateStatus.Ready(release)
+                if (downloadGeneration.isCurrent(generation)) {
+                    verifiedFile = file
+                    mutableStatus.value = UpdateStatus.Ready(release)
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                mutableStatus.value = UpdateStatus.Failed(
-                    "Download or verification failed", error.message, release,
-                    UpdateRetryAction.DOWNLOAD,
-                )
+                if (downloadGeneration.isCurrent(generation)) {
+                    mutableStatus.value = UpdateStatus.Failed(
+                        "Download or verification failed", error.message, release,
+                        UpdateRetryAction.DOWNLOAD,
+                    )
+                }
             }
         }
     }
@@ -271,6 +296,7 @@ class UpdaterController(
     fun openInstallPermission(activity: Activity) = installer.requestInstallPermission(activity)
 
     fun cancel() {
+        downloadGeneration.invalidate()
         operation?.cancel()
         operation = null
         mutableStatus.value = when (val current = mutableStatus.value) {

@@ -1,7 +1,9 @@
 package dev.n2k02.updater
 
 import java.io.File
+import java.io.RandomAccessFile
 import java.net.SocketException
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,5 +84,59 @@ class UpdateCacheFilesTest {
         assertFalse(DownloadRetryPolicy.shouldRetry(SocketException("Connection reset"), 3))
         assertTrue(GitHubReleaseSource.requestFailure(403).contains("Try again in about an hour"))
         assertTrue(GitHubReleaseSource.requestFailure(500).contains("HTTP 500"))
+    }
+    @Test fun oversizedCachedApkIsRejectedBeforeHashing() {
+        val apk = folder.newFile("oversized.apk")
+        RandomAccessFile(apk, "rw").use { it.setLength(UpdateCacheFiles.MAX_BYTES + 1) }
+        try {
+            var hashed = false
+            assertFalse(UpdateCacheFiles.matches(apk, release(30, "a".repeat(64), size = null),
+                checkpoint = { hashed = true }))
+            assertFalse("Do not scan a file above the cache limit", hashed)
+        } finally {
+            apk.delete()
+        }
+    }
+
+    @Test fun digestHexMatchesLegacyEncodingForAllByteValues() {
+        val bytes = ByteArray(256) { it.toByte() }
+        assertEquals(bytes.joinToString("") { "%02x".format(it) }, UpdateCacheFiles.hex(bytes))
+    }
+    @Test fun cancelledCachedHashLeavesCompletePartialIntactForRecovery() {
+        val bytes = ByteArray(300_000) { (it * 31).toByte() }
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        val release = release(30, hash, bytes.size.toLong())
+        val candidate = file(UpdateCacheFiles.partialName(release), bytes)
+        var checkpoints = 0
+        try {
+            UpdateCacheFiles.complete(folder.root, release, ByteArray(UpdateCacheFiles.BUFFER_SIZE)) {
+                if (++checkpoints == 5) throw CancellationException("cancel cached scan")
+            }
+            org.junit.Assert.fail("must not finish cached scan after cancellation")
+        } catch (_: CancellationException) { }
+        assertTrue(candidate.exists())
+        assertFalse(File(folder.root, UpdateCacheFiles.verifiedName(release)).exists())
+        assertEquals(candidate, UpdateCacheFiles.complete(folder.root, release,
+            ByteArray(UpdateCacheFiles.BUFFER_SIZE)) {})
+    }
+    @Test fun unmatchedPartialAtTheMaximumCannotBeResumedEvenWhenSizeIsUnknown() {
+        assertFalse(UpdateCacheFiles.discardIncomplete(UpdateCacheFiles.MAX_BYTES - 1, null))
+        assertTrue(UpdateCacheFiles.discardIncomplete(UpdateCacheFiles.MAX_BYTES, null))
+        assertTrue(UpdateCacheFiles.discardIncomplete(100, 100))
+        assertFalse(UpdateCacheFiles.discardIncomplete(99, 100))
+    }
+
+    @Test fun growingCachedFileCannotExtendHashPastInitialLength() {
+        val apk = file("changing", ByteArray(8) { 1 })
+        var calls = 0
+        try {
+            UpdateCacheFiles.sha256(apk, ByteArray(4)) {
+                if (++calls == 2) apk.appendBytes(byteArrayOf(9))
+            }
+            org.junit.Assert.fail("must not hash bytes beyond initial file length")
+        } catch (e: java.io.IOException) {
+            assertTrue(e.message!!.contains("changed while verifying"))
+        }
     }
 }
