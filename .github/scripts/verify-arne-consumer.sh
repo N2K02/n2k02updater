@@ -4,6 +4,7 @@ version="${UPDATER_VERSION:?required exact staged updater version}"
 page_size="${PAGE_SIZE:?required page size}"
 fixture="${RUNNER_TEMP:?}/arne-updater-fixture"
 bash .github/scripts/prepare-arne-fixture.sh "$fixture"
+gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :smoke:verifySmokeTestDependencyParity --stacktrace
 gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=2 :smoke:assembleRelease --stacktrace
 cp smoke/build/outputs/apk/release/smoke-release.apk "$fixture/update.apk"
 gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :smoke:assembleRelease --stacktrace
@@ -52,8 +53,10 @@ test "$("$adb" shell getconf PAGE_SIZE | tr -d '\r')" = "$page_size"
 "$adb" shell svc wifi enable
 "$adb" shell input keyevent 82
 "$adb" logcat -c
-gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :updater:verifyArneConsumerRelease --stacktrace
+smoke_status=0
+gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :updater:verifyArneConsumerRelease --stacktrace || smoke_status=$?
 "$adb" logcat -d > "$RUNNER_TEMP/arne-updater-logcat.txt"
+test "$smoke_status" = 0
 grep -F "ARNE_UPDATER_NATIVE_OK" "$RUNNER_TEMP/arne-updater-logcat.txt"
 # Genuine exact-range payload request, not simply the one-byte preflight.
 grep -E 'FIXTURE_RANGE_OK [0-9]+ [1-9][0-9]{3,}$' "$RUNNER_TEMP/arne-updater-fixture.log"
