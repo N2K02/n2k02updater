@@ -22,7 +22,7 @@ android {
         }
     }
     testBuildType = "release"
-    sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/arneSmokeRes"))
+    sourceSets.getByName("main").res.srcDir(layout.buildDirectory.dir("generated/arneSmokeRes").get().asFile)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
