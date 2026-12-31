@@ -68,6 +68,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -86,6 +87,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import java.util.concurrent.atomic.AtomicBoolean
 import java.text.DateFormat
 import java.util.Date
 import org.json.JSONObject
@@ -192,6 +197,21 @@ private fun UpdatePageContent(
         runCatching { context.installedAppInfo() }.getOrNull()
     }
     var confirmLargeDownload by remember { mutableStateOf<UpdateRelease?>(null) }
+    var confirmAcceleratedDownload by remember { mutableStateOf<UpdateRelease?>(null) }
+    val owner = activity as? LifecycleOwner
+    val foreground = remember(owner) { AtomicBoolean(false) }
+    DisposableEffect(owner) {
+        val lifecycle = owner?.lifecycle
+        val observer = LifecycleEventObserver { _, _ ->
+            foreground.set(lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true)
+        }
+        lifecycle?.addObserver(observer)
+        foreground.set(lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true)
+        onDispose {
+            foreground.set(false)
+            lifecycle?.removeObserver(observer)
+        }
+    }
     fun downloadOrConfirm(candidate: UpdateRelease) {
         if ((candidate.apkSize ?: 0L) >= 20L * 1024 * 1024 && context.isMeteredConnection()) {
             confirmLargeDownload = candidate
@@ -223,6 +243,21 @@ private fun UpdatePageContent(
                 }) { Text("Download") }
             },
             dismissButton = { TextButton(onClick = { confirmLargeDownload = null }) { Text("Cancel") } },
+        )
+    }
+
+    confirmAcceleratedDownload?.let { candidate ->
+        AlertDialog(
+            onDismissRequest = { confirmAcceleratedDownload = null },
+            title = { Text("Accelerated Wi-Fi download?") },
+            text = { Text("ARNE can download verified ranges over unmetered Wi-Fi. Keep this page open until the update is verified. No mobile data will be used by ARNE; if Wi-Fi is unavailable, use the normal download instead.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmAcceleratedDownload = null
+                    controller.downloadAccelerated(candidate, foreground::get)
+                }) { Text("Accelerate") }
+            },
+            dismissButton = { TextButton(onClick = { confirmAcceleratedDownload = null }) { Text("Cancel") } },
         )
     }
 
@@ -406,6 +441,20 @@ private fun UpdatePageContent(
                     ) {
                         CenteredAction(primaryIcon, current.primaryActionLabel())
                     }
+                }
+                val accelerateCandidate = when (current) {
+                    is UpdateStatus.Available -> current.release
+                    is UpdateStatus.Failed -> current.release?.takeIf { current.retryAction == UpdateRetryAction.DOWNLOAD }
+                    else -> null
+                }
+                if (owner != null && accelerateCandidate != null &&
+                    accelerateCandidate.apkSize?.let { it in 1..ArneCacheScope.MAX_APK_BYTES } == true &&
+                    ArneCacheScope.name(accelerateCandidate) != null && !context.isMeteredConnection()
+                ) {
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { confirmAcceleratedDownload = accelerateCandidate },
+                    ) { Text("Accelerated Wi-Fi download (experimental)") }
                 }
                 if (current is UpdateStatus.NeedsInstallPermission) {
                     TextButton(

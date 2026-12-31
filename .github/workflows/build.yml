@@ -29,13 +29,15 @@ jobs:
           java-version: '17'
       - name: Install Android SDK
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1); fi
-          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+          bash .github/scripts/install-sdk37-2.sh
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
       - name: Compile updater
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
         run: gradle :updater:assembleDebug :updater:assembleRelease :updater:generatePomFileForReleasePublication :updater:testDebugUnitTest :updater:publishReleasePublicationToMavenLocal -PupdaterVersion=0.1.0-ci --stacktrace
       - name: Upload rendered UI evidence
         if: always()
@@ -62,9 +64,7 @@ jobs:
           java-version: '17'
       - name: Install Android SDK
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1); fi
-          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+          bash .github/scripts/install-sdk37-2.sh
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
@@ -72,6 +72,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
           UPDATER_VERSION: ${{ inputs.updater_version }}
         run: |
           echo "$UPDATER_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Invalid package version"; exit 1; }

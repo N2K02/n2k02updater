@@ -21,6 +21,7 @@ internal class ApkTransfer(
     private val open: (url: String, rangeStart: Long?) -> HttpURLConnection,
     private val verify: (File) -> Unit,
     private val log: (String) -> Unit = {},
+    private val acceleration: ArneAcceleration? = null,
 ) {
     suspend fun fetch(release: UpdateRelease, onProgress: (Float?) -> Unit = {}): File =
         UpdateCacheFiles.exclusive { fetchLocked(release, onProgress) }
@@ -50,6 +51,7 @@ internal class ApkTransfer(
             verifyOrDelete(complete)
             checkpoint()
             if (complete != destination) store(complete, destination)
+            ArneCacheScope.scope(directory, release)?.let(ArneCacheScope::discard)
             onProgress(1f)
             return destination
         }
@@ -67,6 +69,10 @@ internal class ApkTransfer(
             }
         }
         checkpoint()
+        accelerated(release, partial, destination, buffer, checkpoint, onProgress)?.let { return it }
+        // An explicit Wi-Fi-only selection must not silently fall back to the default route
+        // (which could become metered between preflight and its first byte).
+        if (acceleration?.allowLegacyFallback == false) throw ArneTerminalTransfer()
         var connection = open(release.apkUrl, offset.takeIf { it > 0 })
         try {
             // Transient responses preserve valid partial bytes. An ignored Range
@@ -179,6 +185,145 @@ internal class ApkTransfer(
             return destination
         } finally {
             connection.disconnect()
+        }
+    }
+
+    /**
+     * Same cache lock, identity verifier and atomic publication as the existing HTTP path.
+     * Never substitute a dummy engine: only a tested compatible NetworkCore binding supplies
+     * a non-null acceleration. Legacy partials win; no cross-protocol partial append.
+     */
+    private suspend fun accelerated(
+        release: UpdateRelease,
+        partial: File,
+        destination: File,
+        buffer: ByteArray,
+        checkpoint: () -> Unit,
+        onProgress: (Float?) -> Unit,
+    ): File? {
+        val scope = ArneCacheScope.scope(directory, release) ?: return null
+        if (partial.length() > 0L) {
+            ArneCacheScope.discard(scope)
+            return null
+        }
+        val size = release.apkSize
+        if (size == null || size !in 1..ArneCacheScope.MAX_APK_BYTES) {
+            ArneCacheScope.discard(scope)
+            return null
+        }
+        val cap = ArneCacheScope.cap(size)
+        val staged = ArneCacheScope.completed(scope)
+        val retained = try {
+            ArneCacheScope.retainedBytes(scope, cap)
+        } catch (failure: IOException) {
+            ArneCacheScope.discard(scope)
+            throw ArneTerminalTransfer()
+        }
+
+        // Process death or cancellation after the port published a complete marker:
+        // rehash + verify offline rather than repeating any network transfer.
+        if (!ArneCacheScope.exists(staged)) {
+            val configured = acceleration
+            if (configured == null) {
+                // Explicitly disabled / no compatible port: use the legacy route rather
+                // than retain both kinds of partial indefinitely.
+                ArneCacheScope.discard(scope)
+                return null
+            }
+            val url = runCatching { java.net.URI(release.apkUrl) }.getOrNull()
+            if (url == null || url.scheme != "https" || url.rawUserInfo != null || url.host.isNullOrBlank()) {
+                throw ArneTerminalTransfer()
+            }
+            val available = directory.usableSpace
+            if (available <= 0L || cap - retained > available - ArneCacheScope.FREE_MARGIN) {
+                if (!ArneCacheScope.empty(scope)) throw ArneTerminalTransfer()
+                ArneCacheScope.discard(scope)
+                return null
+            }
+            val wasEmpty = ArneCacheScope.empty(scope)
+            ArneCacheScope.create(scope)
+            val progress = DownloadProgress(size, onProgress)
+            progress.start(0L)
+            var reported = 0L
+            var acceptProgress = true
+            val result = try {
+                configured.port.fetch(
+                    ArneApkRequest(
+                        release.apkUrl, size, requireNotNull(release.sha256).lowercase(),
+                        scope, staged, cap, configured.maxWorkers, configured.mobileBudget,
+                    ),
+                ) { committed ->
+                    synchronized(progress) {
+                        if (!acceptProgress) return@synchronized
+                        checkpoint()
+                        if (committed !in reported..size) throw ArneTerminalTransfer()
+                        reported = committed
+                        progress.advance(committed)
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                // A compatible port has already joined all writers here. Enforce bounds
+                // even if a faulty binding overran its cap before cancellation; never
+                // mask the original cancellation if best-effort cleanup fails.
+                runCatching { enforceArneScope(scope, cap) }
+                throw cancel
+            } catch (failure: Exception) {
+                // Never let arbitrary transport or TLS exception text choose fallback/retry.
+                enforceArneScope(scope, cap)
+                throw ArneTerminalTransfer()
+            } finally {
+                synchronized(progress) { acceptProgress = false }
+            }
+            if (result == ArneApkOutcome.Cancelled) {
+                runCatching { enforceArneScope(scope, cap) }
+                throw CancellationException("ARNE transfer cancelled")
+            }
+            enforceArneScope(scope, cap)
+            checkpoint()
+            when (result) {
+                ArneApkOutcome.NotEligibleBeforePayload -> {
+                    if (!wasEmpty || reported != 0L || !ArneCacheScope.empty(scope)) {
+                        throw ArneTerminalTransfer()
+                    }
+                    ArneCacheScope.discard(scope)
+                    return null
+                }
+                ArneApkOutcome.Complete -> Unit
+                ArneApkOutcome.RetryableTransport -> throw ArneRetryableTransfer()
+                ArneApkOutcome.Cancelled -> throw CancellationException("ARNE transfer cancelled")
+                ArneApkOutcome.InvalidResponse, ArneApkOutcome.DigestMismatch -> {
+                    ArneCacheScope.discard(scope)
+                    throw ArneTerminalTransfer()
+                }
+                else -> throw ArneTerminalTransfer()
+            }
+        }
+
+        // Never trust result bytes merely because native says "complete". Move the independently
+        // checksum-verified marker into the EXISTING partial namespace before package verification,
+        // so cancellation retains the familiar complete checksum-matched partial for recovery.
+        if (!ArneCacheScope.isCompleteFile(scope, staged) ||
+            !UpdateCacheFiles.matches(staged, release, buffer, checkpoint)
+        ) {
+            ArneCacheScope.discard(scope)
+            throw ArneTerminalTransfer()
+        }
+        checkpoint()
+        store(staged, partial)
+        ArneCacheScope.discard(scope)
+        verifyOrDelete(partial)
+        checkpoint()
+        store(partial, destination)
+        onProgress(1f)
+        return destination
+    }
+
+    private fun enforceArneScope(scope: File, cap: Long) {
+        try {
+            ArneCacheScope.retainedBytes(scope, cap)
+        } catch (failure: IOException) {
+            ArneCacheScope.discard(scope)
+            throw ArneTerminalTransfer()
         }
     }
 

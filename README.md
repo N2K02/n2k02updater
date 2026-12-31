@@ -255,3 +255,28 @@ bad Wi-Fi/mobile-data transitions, and recording/casting guards.
 - No automatic install during active recording or other protected operations.
 
 **Status:** shared updater UI and reliability features are implemented. Each consuming app must update its package dependency and wire its existing navigation and lifecycle adapter to the shared API; this does not migrate host apps automatically.
+
+### Experimental ARNE Wi-Fi update transfers
+
+The experimental updater can offer a separate **Accelerated Wi-Fi download** action for releases
+with an advertised APK size and SHA-256. Confirm it on the Updates page; keep that page visible
+until verification finishes. It uses the shared NetworkCore Rust-backed range validator and
+digest implementation, with Android HTTPS trust and explicit validated unmetered Wi-Fi only.
+Mobile data is not requested, and an unavailable accelerated session cannot silently switch
+to the default connection. The ordinary Download option remains a separate choice.
+
+An accelerated session retains only bounded, same-release private transfer state; cancellation
+joins writers before the cache lock is released. The original shared updater still validates
+the complete SHA-256, APK package, installed/advertised version and signing certificates
+before offering installation. No install is started automatically.
+
+Consumers of the experimental Maven package must also declare the scoped
+`https://maven.pkg.github.com/N2K02/n2k02NetworkCore` repository for
+`dev.n2k02:networkcore`, with their existing private-package credentials. Verify the resolved
+release runtime dependency is exactly `0.1.0-exp-306c8ac99a78`; the published core AAR SHA-256
+is pinned in `gradle.properties`. Do not use a moving or dynamic dependency version.
+The experimental package has not been approved for stable release. Re-pin to an approved
+stable core and recheck the full release flow before merging to main.
+
+CI tests actual signed, minified consumer APKs on 4 KB and 16 KB page-size emulators,
+with an isolated synthetic HTTPS range fixture and no real user APKs or credentials.

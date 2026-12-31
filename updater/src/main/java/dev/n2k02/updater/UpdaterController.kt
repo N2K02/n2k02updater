@@ -213,7 +213,18 @@ class UpdaterController(
         mutableStatus.value = UpdateStatus.Idle
     }
 
-    fun download(release: UpdateRelease) {
+    fun download(release: UpdateRelease) = downloadWith(release, downloader)
+
+    /** A one-shot explicit user selection; never silently spends cellular data. */
+    internal fun downloadAccelerated(release: UpdateRelease, foregroundAllowed: () -> Boolean) {
+        if (!foregroundAllowed()) return
+        downloadWith(
+            release,
+            VerifiedApkDownloader(appContext, networkCoreAcceleration(appContext, foregroundAllowed)),
+        )
+    }
+
+    private fun downloadWith(release: UpdateRelease, selectedDownloader: VerifiedApkDownloader) {
         if (!InstalledVersionPolicy.canInstall(liveConfig().installedVersionCode, release.versionCode)) return
         val generation = downloadGeneration.begin()
         val previous = operation
@@ -226,7 +237,7 @@ class UpdaterController(
             // writer before entering the next transfer, without blocking Main.
             previous?.join()
             try {
-                val file = downloader.download(release, liveConfig()) { progress ->
+                val file = selectedDownloader.download(release, liveConfig()) { progress ->
                     mutableStatus.update { current ->
                         downloadGeneration.progress(generation, current, release, progress)
                     }

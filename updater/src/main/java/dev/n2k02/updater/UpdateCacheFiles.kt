@@ -33,11 +33,12 @@ internal object UpdateCacheFiles {
      */
     fun prune(directory: File, keep: UpdateRelease?): Int {
         val keepNames = keep?.let { setOf(partialName(it), verifiedName(it)) }.orEmpty()
-        return directory.listFiles().orEmpty().count { file ->
+        val legacyRemoved = directory.listFiles().orEmpty().count { file ->
             file.isFile && file.name !in keepNames &&
                 (file.name.startsWith("partial-") || file.name.startsWith("verified-")) &&
                 file.delete()
         }
+        return legacyRemoved + ArneCacheScope.prune(directory, keep)
     }
 
     fun sha256(
