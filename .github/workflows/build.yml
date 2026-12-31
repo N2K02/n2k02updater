@@ -37,6 +37,13 @@ jobs:
           gradle-version: '9.9.4'
       - name: Compile updater
         run: gradle :updater:assembleDebug :updater:assembleRelease :updater:generatePomFileForReleasePublication :updater:testDebugUnitTest :updater:publishReleasePublicationToMavenLocal -PupdaterVersion=0.1.0-ci --stacktrace
+      - name: Upload rendered UI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-rendered-ui
+          path: updater/build/reports/ui-screenshots/
+          if-no-files-found: error
       - name: Verify staged Maven package
         run: |
           test -s "$HOME/.m2/repository/dev/n2k02/updater/0.1.0-ci/updater-0.1.0-ci.aar"
