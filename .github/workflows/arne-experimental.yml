@@ -48,6 +48,7 @@ jobs:
             :updater:testDebugUnitTest :updater:publishReleasePublicationToMavenLocal \
             -PupdaterVersion="$version" -PupdaterMetadataHostNativeDir="$PWD/native/metadata/target/release" --stacktrace
           dir="$HOME/.m2/repository/dev/n2k02/updater/$version"
+          python3 .github/scripts/verify-sources.py "$dir/updater-$version-sources.jar"
           cd "$dir"
           for ext in aar pom module; do test -s "updater-$version.$ext"; done
           test -s "updater-$version-sources.jar"
