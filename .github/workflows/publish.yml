@@ -39,6 +39,8 @@ jobs:
       - name: Install Android SDK
         run: |
           bash .github/scripts/install-sdk37-2.sh
+      - name: Provision pinned metadata Rust/NDK and native tests
+        run: bash .github/scripts/setup-metadata-toolchain.sh
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
@@ -67,5 +69,5 @@ jobs:
         run: |
           VERSION="0.1.${GITHUB_RUN_NUMBER}"
           echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$' || exit 1
-          gradle :updater:testDebugUnitTest :updater:publishReleasePublicationToGitHubPackagesRepository -PupdaterVersion="$VERSION" --stacktrace
+          gradle :updater:testDebugUnitTest :updater:publishReleasePublicationToGitHubPackagesRepository -PupdaterVersion="$VERSION" -PupdaterMetadataHostNativeDir="$PWD/native/metadata/target/release" --stacktrace
           echo "Published dev.n2k02:updater:${VERSION}" >> "$GITHUB_STEP_SUMMARY"

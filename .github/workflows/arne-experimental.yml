@@ -31,6 +31,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
+      - name: Provision pinned metadata Rust/NDK and native tests
+        run: bash .github/scripts/setup-metadata-toolchain.sh
       - name: Verify and stage exact experimental Maven artifact
         id: stage
         env:
@@ -42,7 +44,7 @@ jobs:
           version="0.1.0-exp-${GITHUB_SHA:0:12}"
           gradle :updater:verifyNetworkCoreArtifact :updater:assembleDebug :updater:assembleRelease \
             :updater:testDebugUnitTest :updater:publishReleasePublicationToMavenLocal \
-            -PupdaterVersion="$version" --stacktrace
+            -PupdaterVersion="$version" -PupdaterMetadataHostNativeDir="$PWD/native/metadata/target/release" --stacktrace
           dir="$HOME/.m2/repository/dev/n2k02/updater/$version"
           cd "$dir"
           for ext in aar pom module; do test -s "updater-$version.$ext"; done
@@ -176,6 +178,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$VERSION" = "0.1.0-exp-${GITHUB_SHA:0:12}"
           bash .github/scripts/install-sdk37-2.sh
+          bash .github/scripts/setup-metadata-toolchain.sh
           gradle :updater:publishReleasePublicationToMavenLocal -PupdaterVersion="$VERSION" --stacktrace
           cd "$HOME/.m2/repository/dev/n2k02/updater/$VERSION"
           sha256sum -c "$RUNNER_TEMP/verified-staged/verified.sha256"

@@ -17,6 +17,28 @@ Private, reusable Android in-app updater for N2K02 apps, based on the existing m
 5. **Distribution:** versioned private dependency; public consuming repositories must authenticate without exposing credentials.
 
 
+## Bounded Rust release metadata
+
+- Public GitHub response bytes and in-memory text are capped at 8 MiB;
+  published single-release manifests at 256 KiB. UTF-8 decoding rejects
+  malformed bytes. The bounded Rust structural scan rejects incomplete
+  JSON, raw invalid UTF-16, nesting beyond 32, more than 100 top-level
+  releases, 512 members per nested container, or 100,000 JSON values.
+- JNI returns only validated object offsets in source order. A Kotlin
+  fallback applies the same grammar and caps if native loading is unavailable.
+  Feed records are decoded one at a time rather than keeping a complete
+  release-array DOM; only the highest eligible candidate's notes and date
+  are processed. Ties retain the first source record.
+- Metadata is not APK authentication. Existing Kotlin URL, channel, track,
+  version, digest and Android package/signature/readback/installer gates
+  remain authoritative. No change to unmetered Wi-Fi policy or fallback.
+- The existing signed minified 4 KiB and 16 KiB fixture exercises both
+  native object and array paths, without contacting a real release or
+  installing the synthetic update. Native, host parity and bounded input
+  tests use synthetic metadata only. For local source builds, provision the pinned SDK/NDK and Rust 1.85.1 targets using
+  `bash .github/scripts/setup-metadata-toolchain.sh`. Performance measurements are host-only;
+  no physical battery or speed claim.
+
 ## Resilient APK downloads
 
 - HTTPS-only redirects, checksum-scoped partial APKs, and safe HTTP Range validation.

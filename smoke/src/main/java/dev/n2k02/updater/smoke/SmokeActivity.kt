@@ -60,6 +60,14 @@ private class FixtureReleaseSource(context: Context) : GitHubReleaseSource() {
             val parsed = GitHubReleaseSource.parseRelease(json, config.installedVersionCode,
                 repository = config.repository) ?: return null
             check(parsed.apkUrl == PARSED_FIXTURE_ASSET)
+            // Also exercise the real bounded feed scanner and unchanged
+            // candidate selection on a second, synthetic-only release record.
+            // It never becomes a download offer or changes the selected channel.
+            val experiment = org.json.JSONObject(json).put("prerelease", true)
+            val indexed = GitHubReleaseSource.parseExperimentalReleases("[null,$experiment]",
+                config.installedVersionCode)
+            check(indexed?.experimental == true && indexed.versionCode == parsed.versionCode &&
+                indexed.apkUrl == parsed.apkUrl && indexed.sha256 == parsed.sha256)
             return parsed.copy(apkUrl = "$FIXTURE_ORIGIN/update.apk")
         } catch (failure: Exception) {
             Log.e("UpdaterArneSmoke", "Synthetic metadata request failed type=${failure.javaClass.simpleName}")

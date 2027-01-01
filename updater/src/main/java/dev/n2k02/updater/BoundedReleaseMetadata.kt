@@ -1,0 +1,266 @@
+package dev.n2k02.updater
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.CodingErrorAction
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+
+/**
+ * Bounds public network metadata before any JSON object allocation. A feed is
+ * scanned once and only its release objects are decoded individually; no
+ * unbounded JSONArray, no list of all decoded offers. URL/track/version/
+ * checksum decisions still belong to the original managed parser; Android
+ * verifies the downloaded APK package, version and signing identity.
+ */
+internal object BoundedReleaseMetadata {
+    const val MAX_FEED = 8 * 1024 * 1024
+    const val MAX_MANIFEST = 256 * 1024
+    const val MAX_RECORDS = 100 // GitHub per_page=100
+    private const val MAX_DEPTH = 32
+    private const val MAX_MEMBERS = 512
+    private const val MAX_VALUES = 100_000
+
+    /** Read only the configured limit plus one byte, never trust Content-Length. */
+    fun read(input: InputStream, limit: Int): String {
+        require(limit in 1..MAX_FEED)
+        val bytes = ByteArrayOutputStream(minOf(limit, 8192))
+        val buffer = ByteArray(minOf(limit, 8192))
+        while (true) {
+            val remaining = limit - bytes.size()
+            val n = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
+            if (n < 0) break
+            if (n == 0) {
+                val one = input.read()
+                if (one < 0) break
+                if (remaining == 0) throw IOException("Update metadata exceeds size limit")
+                bytes.write(one)
+            } else {
+                if (n > remaining) throw IOException("Update metadata exceeds size limit")
+                bytes.write(buffer, 0, n)
+            }
+        }
+        return Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
+    }
+
+    fun validateObject(json: String, limit: Int = MAX_FEED) {
+        scan(json, false, limit)
+    }
+
+    fun records(json: String): Sequence<JSONObject> {
+        val spans = scan(json, true, MAX_FEED)
+        // Scan every span before returning an offer. A malformed record does
+        // not become invisible by stopping on an earlier eligible release.
+        return sequence {
+            for (i in spans.indices step 2) yield(JSONObject(json.substring(spans[i], spans[i + 1])))
+        }
+    }
+
+    private fun scan(json: String, array: Boolean, limit: Int): IntArray {
+        if (json.length > limit) throw IOException("Update metadata exceeds size limit")
+        return NativeMetadataScanner.scan(json, array) ?: scanManaged(json, array)
+            ?: throw IOException("Invalid or oversized update metadata JSON")
+    }
+
+    internal fun scanManaged(json: String, array: Boolean): IntArray? {
+        if (json.length > MAX_FEED) return null
+        return try { Scanner(json).scan(array) } catch (_: Invalid) { null }
+    }
+
+    private class Invalid : Exception()
+
+    /** Same limits, grammar and offsets as the Rust kernel. No JSON DOM allocation. */
+    private class Scanner(private val text: String) {
+        private var pos = 0
+        private var nodes = 0
+        private fun peek(): Char? = text.getOrNull(pos)
+        private fun take(c: Char): Boolean {
+            if (peek() != c) return false
+            pos++
+            return true
+        }
+        private fun need(c: Char) { if (!take(c)) throw Invalid() }
+        private fun whitespace() {
+            while (peek() == ' ' || peek() == '\t' || peek() == '\r' || peek() == '\n') pos++
+        }
+        private fun digit() = peek() in '0'..'9'
+        private fun digits() {
+            if (!digit()) throw Invalid()
+            while (digit()) pos++
+        }
+        private fun literal(value: String) { value.forEach { need(it) } }
+        private fun number() {
+            take('-')
+            if (take('0')) {
+                if (digit()) throw Invalid()
+            } else digits()
+            if (take('.')) digits()
+            if (take('e') || take('E')) {
+                if (!take('+')) take('-')
+                digits()
+            }
+        }
+        private fun string() {
+            need('"')
+            while (pos < text.length) {
+                val c = text[pos++]
+                when {
+                    c == '"' -> return
+                    c < ' ' -> throw Invalid()
+                    c == '\\' -> {
+                        val escaped = peek() ?: throw Invalid()
+                        pos++
+                        if (escaped == 'u') repeat(4) {
+                            val hex = peek() ?: throw Invalid()
+                            if (hex !in '0'..'9' && hex !in 'A'..'F' && hex !in 'a'..'f') throw Invalid()
+                            pos++
+                        } else if (escaped !in "\"/\\bfnrt") throw Invalid()
+                    }
+                    c.isHighSurrogate() -> {
+                        if (peek()?.isLowSurrogate() != true) throw Invalid()
+                        pos++
+                    }
+                    c.isLowSurrogate() -> throw Invalid()
+                }
+            }
+            throw Invalid()
+        }
+        private fun value(depth: Int) {
+            if (depth > MAX_DEPTH || nodes >= MAX_VALUES) throw Invalid()
+            nodes++
+            whitespace()
+            when (peek()) {
+                '{' -> container(true, depth)
+                '[' -> container(false, depth)
+                '"' -> string()
+                't' -> literal("true")
+                'f' -> literal("false")
+                'n' -> literal("null")
+                '-', in '0'..'9' -> number()
+                else -> throw Invalid()
+            }
+        }
+        private fun container(obj: Boolean, depth: Int) {
+            need(if (obj) '{' else '[')
+            val close = if (obj) '}' else ']'
+            whitespace()
+            if (take(close)) return
+            repeat(MAX_MEMBERS) {
+                if (obj) {
+                    whitespace()
+                    string()
+                    whitespace()
+                    need(':')
+                }
+                value(depth + 1)
+                whitespace()
+                if (take(close)) return
+                need(',')
+            }
+            throw Invalid()
+        }
+        fun scan(array: Boolean): IntArray {
+            whitespace()
+            val spans = IntArray(MAX_RECORDS * 2)
+            var count = 0
+            if (array) {
+                need('[')
+                nodes = 1
+                whitespace()
+                if (!take(']')) {
+                    var closed = false
+                    for (i in 0 until MAX_RECORDS) {
+                        whitespace()
+                        val begin = pos
+                        val obj = peek() == '{'
+                        value(2)
+                        if (obj) {
+                            spans[count++] = begin
+                            spans[count++] = pos
+                        }
+                        whitespace()
+                        if (take(']')) {
+                            closed = true
+                            break
+                        }
+                        need(',')
+                    }
+                    if (!closed) throw Invalid()
+                }
+            } else {
+                if (peek() != '{') throw Invalid()
+                value(1)
+            }
+            whitespace()
+            if (pos != text.length) throw Invalid()
+            return spans.copyOf(count)
+        }
+    }
+}
+
+/** No JNI trusts, authorizes or selects a release; only bounded offsets cross back. */
+internal object NativeMetadataScanner {
+    private const val OUTPUT_BYTES = BoundedReleaseMetadata.MAX_RECORDS * 8
+    private val buffer = object : ThreadLocal<ByteBuffer>() {
+        override fun initialValue() = ByteBuffer.allocateDirect(OUTPUT_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+    }
+    @Volatile private var enabled = try {
+        System.loadLibrary("n2k02_updater_metadata")
+        true
+    } catch (_: LinkageError) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+    private val objectUsed = AtomicBoolean(false)
+    private val arrayUsed = AtomicBoolean(false)
+    internal val nativeUsedForTesting: Boolean get() = enabled && (objectUsed.get() || arrayUsed.get())
+    internal val available: Boolean get() = enabled
+
+    @JvmStatic private external fun nativeScan(input: String, array: Int, output: ByteBuffer): Int
+
+    /** Null means native unavailable; a native syntax/limit rejection is terminal. */
+    @Throws(IOException::class)
+    fun scan(json: String, array: Boolean): IntArray? {
+        if (!enabled) return null
+        if (json.length > BoundedReleaseMetadata.MAX_FEED) throw IOException("Update metadata exceeds size limit")
+        val out = buffer.get() ?: return null
+        val count = try {
+            nativeScan(json, if (array) 1 else 0, out)
+        } catch (_: LinkageError) {
+            enabled = false
+            return null
+        } catch (_: SecurityException) {
+            enabled = false
+            return null
+        }
+        if (count == -2) return null
+        if (count !in 0..BoundedReleaseMetadata.MAX_RECORDS || !array && count != 0)
+            throw IOException("Invalid or oversized update metadata JSON")
+        val result = IntArray(count * 2) { out.getInt(it * 4) }
+        var previous = 0
+        for (i in result.indices step 2) {
+            val start = result[i]
+            val end = result[i + 1]
+            if (start < previous || end <= start || end > json.length ||
+                json[start] != '{' || json[end - 1] != '}') throw IOException("Invalid update metadata index")
+            previous = end
+        }
+        val used = if (array) arrayUsed else objectUsed
+        if (used.compareAndSet(false, true)) {
+            // Only a privacy-safe marker: never URLs, digests, release text or counts.
+            // Android's local JVM test stub can throw for an unavailable Log API.
+            try {
+                android.util.Log.i("N2K02Updater", if (array) "Rust metadata array scan active"
+                    else "Rust metadata object scan active")
+            } catch (_: RuntimeException) { /* diagnostic only */ }
+        }
+        return result
+    }
+}

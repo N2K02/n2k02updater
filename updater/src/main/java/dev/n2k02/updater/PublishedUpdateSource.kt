@@ -32,7 +32,7 @@ class PublishedUpdateSource(private val manifestBaseUrl: String) {
             val status = connection.responseCode
             if (status == 404) return null
             if (status != 200) throw IOException("Update manifest unavailable (HTTP $status)")
-            return parse(connection.inputStream.bufferedReader().use { it.readText() },
+            return parse(connection.inputStream.use { BoundedReleaseMetadata.read(it, BoundedReleaseMetadata.MAX_MANIFEST) },
                 installedVersionCode, experimental)
         } finally { connection.disconnect() }
     }
@@ -68,6 +68,7 @@ class PublishedUpdateSource(private val manifestBaseUrl: String) {
         fun parse(json: String, installedVersionCode: Long, experimental: Boolean): UpdateRelease? {
             // Normalize malformed JSON into an I/O failure so the controller's
             // public GitHub fallback also handles corrupt published metadata.
+            BoundedReleaseMetadata.validateObject(json, BoundedReleaseMetadata.MAX_MANIFEST)
             val data = try {
                 JSONObject(json)
             } catch (error: JSONException) {
@@ -87,7 +88,7 @@ class PublishedUpdateSource(private val manifestBaseUrl: String) {
                     ?: throw IOException("Invalid update manifest tag"),
                 versionCode = code,
                 notes = notes?.let { array ->
-                    (0 until array.length()).map { array.optString(it) }.take(12)
+                    (0 until minOf(array.length(), 12)).map { array.optString(it) }
                 } ?: emptyList(),
                 apkUrl = url,
                 apkSize = data.optLong("apkSize").takeIf { it > 0 },
