@@ -41,6 +41,8 @@ jobs:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 .github/scripts/release-notes-test.py
+          python3 .github/scripts/release-notes.py experimental >> "$GITHUB_STEP_SUMMARY"
           version="0.1.0-exp-${GITHUB_SHA:0:12}"
           gradle :updater:verifyNetworkCoreArtifact :updater:assembleDebug :updater:assembleRelease \
             :updater:testDebugUnitTest :updater:publishReleasePublicationToMavenLocal \
@@ -142,6 +144,7 @@ jobs:
             ${{ runner.temp }}/arne-updater-emulator.log
             ${{ runner.temp }}/arne-updater-logcat.txt
             ${{ runner.temp }}/arne-updater-fixture.log
+            ${{ runner.temp }}/updater-auto-install*.txt
             smoke/build/reports/androidTests/
           if-no-files-found: warn
 

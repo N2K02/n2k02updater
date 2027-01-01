@@ -88,7 +88,7 @@ class PublishedUpdateSource(private val manifestBaseUrl: String) {
                     ?: throw IOException("Invalid update manifest tag"),
                 versionCode = code,
                 notes = notes?.let { array ->
-                    (0 until minOf(array.length(), 12)).map { array.optString(it) }
+                    ReleaseNotes.fromEntries((0 until minOf(array.length(), 12)).map { array.optString(it) })
                 } ?: emptyList(),
                 apkUrl = url,
                 apkSize = data.optLong("apkSize").takeIf { it > 0 },

@@ -82,10 +82,7 @@ open class GitHubReleaseSource(
             fun offer() = UpdateRelease(
                 tag = tag,
                 versionCode = code,
-                notes = body.lineSequence()
-                    .map { it.trim().removePrefix("- ").removePrefix("* ") }
-                    .filter { it.isNotBlank() && !it.startsWith("#") }
-                    .take(12).toList(),
+                notes = ReleaseNotes.fromBody(body),
                 apkUrl = apkUrl,
                 apkSize = apkSize,
                 sha256 = sha,
@@ -214,10 +211,7 @@ open class GitHubReleaseSource(
                 return UpdateRelease(
                     tag = tag,
                     versionCode = code,
-                    notes = root.optString("body").lineSequence()
-                        .map { it.trim().removePrefix("- ").removePrefix("* ") }
-                        .filter { it.isNotBlank() && !it.startsWith("#") }
-                        .take(12).toList(),
+                    notes = ReleaseNotes.fromBody(root.optString("body")),
                     apkUrl = downloadUrl,
                     apkSize = asset.optLong("size").takeIf { it > 0 },
                     sha256 = sha,

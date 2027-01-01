@@ -23,7 +23,7 @@ private const val PARSED_FIXTURE_ASSET = "https://github.com/$FIXTURE_REPOSITORY
  * no legacy manifest fallback, no proxy/hostname-verification bypass. Only the
  * known synthetic asset's URL is mapped back to the isolated HTTPS fixture.
  */
-private class FixtureReleaseSource(context: Context) : GitHubReleaseSource() {
+private class FixtureReleaseSource(context: Context, private val autoFixture: Boolean = false) : GitHubReleaseSource() {
     private val connectivity = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
     override fun latest(config: UpdateConfig): UpdateRelease? {
         check(config.repository == FIXTURE_REPOSITORY && !config.experimentalEnabled && config.releaseTrack == null)
@@ -77,7 +77,7 @@ private class FixtureReleaseSource(context: Context) : GitHubReleaseSource() {
                     config.installedVersionCode)
             }.isFailure)
             Log.i("UpdaterArneSmoke", "Platform JSON cursor preserved mixed-feed order and rejected truncation")
-            return parsed.copy(apkUrl = "$FIXTURE_ORIGIN/update.apk")
+            return parsed.copy(apkUrl = "$FIXTURE_ORIGIN/" + if (autoFixture) "auto-update.apk" else "update.apk")
         } catch (failure: Exception) {
             Log.e("UpdaterArneSmoke", "Synthetic metadata request failed type=${failure.javaClass.simpleName}")
             throw failure
@@ -89,9 +89,19 @@ class SmokeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val config = UpdateConfig(FIXTURE_REPOSITORY, packageName, 1L)
+        val automaticFixture = intent.getBooleanExtra("auto_fixture", false)
+        val activeFixture = intent.getBooleanExtra("active_fixture", true)
         val controller = UpdaterController(applicationContext, config,
-            releaseSource = FixtureReleaseSource(applicationContext),
+            releaseSource = FixtureReleaseSource(applicationContext, automaticFixture),
             offerPreferences = getSharedPreferences("synthetic-update", MODE_PRIVATE))
+        if (automaticFixture) controller.configureAutoInstall(object : UpdateAutoInstallGuard {
+            override suspend fun isIdleForAutomaticUpdate() = !activeFixture
+            override suspend fun tryAcquireInstallLease(): UpdateAutoInstallLease? =
+                if (activeFixture) null else object : UpdateAutoInstallLease {
+                    override suspend fun isStillIdle() = !activeFixture
+                    override fun close() = Unit
+                }
+        })
         setContent {
             MaterialTheme {
                 N2K02UpdatePage(controller, UpdateInstallGuard { false })

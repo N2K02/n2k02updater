@@ -33,6 +33,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif agent == "ARNE-smoke-preflight":
                 print("FIXTURE_MANIFEST_OK client=preflight", flush=True)
             return
+        if self.path == "/auto-update.apk":
+            # Separate path: the automatic fixture uses the ordinary verified APK transfer.
+            # Never weaken the original range-only ARNE test endpoint.
+            self.respond(200, asset, {"ETag": etag, "Content-Type": "application/vnd.android.package-archive"})
+            print("FIXTURE_AUTO_APK_OK", flush=True)
+            return
         if self.path != "/update.apk":
             self.respond(404, b"")
             return

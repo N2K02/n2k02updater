@@ -35,6 +35,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
+      - name: Validate channel-specific release notes
+        run: python3 .github/scripts/release-notes-test.py && python3 .github/scripts/release-notes.py experimental && python3 .github/scripts/release-notes.py stable
       - name: Compile updater
         env:
           GITHUB_TOKEN: ${{ github.token }}

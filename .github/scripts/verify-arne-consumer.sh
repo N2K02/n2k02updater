@@ -93,3 +93,22 @@ if [ "$smoke_status" -ne 0 ] || [ "$report_status" -ne 0 ] ||
   tail -40 "$RUNNER_TEMP/arne-updater-fixture.log"
   exit 1
 fi
+
+# Official, hash-pinned Shizuku fixture only on the isolated 4-KiB emulator.
+# The existing signed ARNE smoke still runs unchanged on both page sizes.
+if [ "$page_size" = 4096 ]; then
+  shizuku="$RUNNER_TEMP/shizuku-v13.6.0.apk"
+  curl --fail --location --silent --show-error --retry 2 --max-time 90 \
+    https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk -o "$shizuku"
+  printf '%s  %s\n' '6e273ab0e991c4e79bc8b1bbb9b9dd739ccac1a8712a541a214078886b7b790f' "$shizuku" | sha256sum -c -
+  "$tools/apksigner" verify "$shizuku"
+  python3 .github/scripts/verify-auto-install.py "$adb" "$host" "$fixture" "$shizuku" > "$RUNNER_TEMP/updater-auto-install.txt" 2>&1 || {
+    cat "$RUNNER_TEMP/updater-auto-install.txt"
+    "$adb" logcat -d > "$RUNNER_TEMP/updater-auto-install-logcat.txt"
+    exit 1
+  }
+  cat "$RUNNER_TEMP/updater-auto-install.txt"
+  grep -Fx 'AUTO_INSTALL_ACTIVE_MANUAL_ONLY_OK' "$RUNNER_TEMP/updater-auto-install.txt"
+  grep -Fx 'AUTO_INSTALL_SIGNED_SELF_UPDATE_OK' "$RUNNER_TEMP/updater-auto-install.txt"
+  grep -Fx 'FIXTURE_AUTO_APK_OK' "$RUNNER_TEMP/arne-updater-fixture.log"
+fi

@@ -93,7 +93,7 @@ class VerifiedApkDownloader internal constructor(
         throw IOException("Too many APK redirects")
     }
 
-    private fun verifyPackage(file: File, config: UpdateConfig, advertisedVersion: Long) {
+    internal fun verifyPackage(file: File, config: UpdateConfig, advertisedVersion: Long, requireExactVersion: Boolean = config.releaseTrack != null) {
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
             else PackageManager.GET_SIGNATURES
@@ -112,7 +112,7 @@ class VerifiedApkDownloader internal constructor(
         } else {
             pm.getPackageInfo(config.packageName, flags)
         }
-        if (config.releaseTrack != null && version != advertisedVersion) {
+        if (requireExactVersion && version != advertisedVersion) {
             throw IOException("APK version does not match release metadata")
         }
         @Suppress("DEPRECATION")
