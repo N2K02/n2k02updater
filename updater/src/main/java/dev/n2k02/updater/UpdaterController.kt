@@ -123,7 +123,7 @@ class UpdaterController(
                 return@launch
             }
             mutableAutoEnabled.value = true
-            AutoUpdateJobs.register(appContext, this, true)
+            AutoUpdateJobs.register(appContext, this@UpdaterController, true)
             mutableAutoNotice.value = null
             maybeScheduleAutoInstall()
         }
