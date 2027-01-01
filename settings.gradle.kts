@@ -21,6 +21,22 @@ dependencyResolutionManagement {
             forRepository { mavenLocal() }
             filter { includeModule("dev.n2k02", "updater") }
         }
+        // Only the synthetic consumer uses this exact published shared theme.
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url = uri("https://maven.pkg.github.com/N2K02/n2k02theme")
+                    credentials {
+                        username = nonBlankCredential(providers.environmentVariable("GITHUB_ACTOR").orNull, "N2K02")
+                        password = nonBlankCredential(
+                            providers.environmentVariable("N2K02_PACKAGES_TOKEN").orNull,
+                            providers.environmentVariable("GITHUB_TOKEN").orNull,
+                        )
+                    }
+                }
+            }
+            filter { includeModule("dev.n2k02", "theme") }
+        }
         exclusiveContent {
             forRepository {
                 maven {

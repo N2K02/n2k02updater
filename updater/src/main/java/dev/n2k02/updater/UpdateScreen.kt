@@ -17,7 +17,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -564,8 +563,8 @@ private fun ExpandableDetailsCard(
             animationSpec = spring(stiffness = Spring.StiffnessLow)),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
-            containerColor = if (isError) MaterialTheme.colorScheme.errorContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -573,7 +572,8 @@ private fun ExpandableDetailsCard(
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.Feed,
-                    contentDescription = null)
+                    contentDescription = null,
+                    tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(title, modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
@@ -599,26 +599,14 @@ private fun ExpandableDetailsCard(
 
 @Composable
 private fun StatusPanel(status: UpdateStatus, installed: String?) {
-    val background by animateColorAsState(
-        targetValue = when (status.pagePhase()) {
-            UpdatePagePhase.CURRENT -> MaterialTheme.colorScheme.tertiaryContainer
-            UpdatePagePhase.AVAILABLE, UpdatePagePhase.READY -> MaterialTheme.colorScheme.primaryContainer
-            UpdatePagePhase.FAILED, UpdatePagePhase.PERMISSION -> MaterialTheme.colorScheme.errorContainer
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        animationSpec = tween(durationMillis = 270),
-        label = "Update panel background",
-    )
-    val foreground = when (status.pagePhase()) {
-        UpdatePagePhase.CURRENT -> MaterialTheme.colorScheme.onTertiaryContainer
-        UpdatePagePhase.AVAILABLE, UpdatePagePhase.READY -> MaterialTheme.colorScheme.onPrimaryContainer
-        UpdatePagePhase.FAILED, UpdatePagePhase.PERMISSION -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
+    // Keep the entire status panel in the host's neutral surface family.
+    // Color communicates the phase through the compact icon and progress only;
+    // text retains accessible paired surface contrast, and primary actions
+    // below keep the system-selected Material primary/onPrimary roles.
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
-        color = background,
-        contentColor = foreground,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth().animateContentSize(
             animationSpec = spring(stiffness = Spring.StiffnessLow),
         ),
@@ -648,6 +636,12 @@ private fun StatusPanel(status: UpdateStatus, installed: String?) {
                             },
                             contentDescription = null,
                             modifier = Modifier.size(44.dp),
+                            tint = when (phase.panelAccent()) {
+                                UpdatePanelAccent.PRIMARY -> MaterialTheme.colorScheme.primary
+                                UpdatePanelAccent.SUCCEEDED -> MaterialTheme.colorScheme.tertiary
+                                UpdatePanelAccent.ATTENTION -> MaterialTheme.colorScheme.error
+                                UpdatePanelAccent.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -708,7 +702,8 @@ private fun StatusPanel(status: UpdateStatus, installed: String?) {
                     Spacer(Modifier.size(12.dp))
                     Surface(
                         shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.20f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ) {
                         Text(
                             "No update required",

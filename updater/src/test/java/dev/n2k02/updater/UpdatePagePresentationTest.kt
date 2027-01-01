@@ -37,4 +37,17 @@ class UpdatePagePresentationTest {
         assertEquals("Check again", UpdateStatus.Failed("error",
             retryAction = UpdateRetryAction.DOWNLOAD).primaryActionLabel())
     }
+    @Test fun everyPhaseHasAnExplicitBoundedIconAccent() {
+        val expected = mapOf(
+            UpdatePagePhase.IDLE to UpdatePanelAccent.NEUTRAL,
+            UpdatePagePhase.CHECKING to UpdatePanelAccent.PRIMARY,
+            UpdatePagePhase.CURRENT to UpdatePanelAccent.SUCCEEDED,
+            UpdatePagePhase.AVAILABLE to UpdatePanelAccent.PRIMARY,
+            UpdatePagePhase.DOWNLOADING to UpdatePanelAccent.PRIMARY,
+            UpdatePagePhase.READY to UpdatePanelAccent.PRIMARY,
+            UpdatePagePhase.PERMISSION to UpdatePanelAccent.ATTENTION,
+            UpdatePagePhase.FAILED to UpdatePanelAccent.ATTENTION,
+        )
+        assertEquals(expected, UpdatePagePhase.entries.associateWith { it.panelAccent() })
+    }
 }

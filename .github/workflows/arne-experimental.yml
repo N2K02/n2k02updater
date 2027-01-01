@@ -41,6 +41,7 @@ jobs:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 .github/scripts/verify-update-palette.py --self-test
           python3 .github/scripts/release-notes-test.py
           python3 .github/scripts/release-notes.py experimental >> "$GITHUB_STEP_SUMMARY"
           version="0.1.0-exp-${GITHUB_SHA:0:12}"
@@ -146,6 +147,8 @@ jobs:
             ${{ runner.temp }}/arne-updater-logcat.txt
             ${{ runner.temp }}/arne-updater-fixture.log
             ${{ runner.temp }}/updater-auto-install*.txt
+            ${{ runner.temp }}/updater-palette*.txt
+            ${{ runner.temp }}/updater-palette/*.png
             smoke/build/reports/androidTests/
           if-no-files-found: warn
 

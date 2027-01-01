@@ -97,6 +97,21 @@ fi
 # Official, hash-pinned Shizuku fixture only on the isolated 4-KiB emulator.
 # The existing signed ARNE smoke still runs unchanged on both page sizes.
 if [ "$page_size" = 4096 ]; then
+  # Separate visual fixture on the same signed host. Clear only the disposable
+  # app between native transfer, visual permission and official Shizuku tests
+  # so neither cache nor fixture receipt can satisfy another gate.
+  "$adb" install -r "$host"
+  "$adb" shell pm clear dev.n2k02.updater.smoke | grep -Fx Success
+  python3 .github/scripts/verify-update-palette.py "$adb" "$RUNNER_TEMP/updater-palette" \
+    > "$RUNNER_TEMP/updater-palette.txt" 2>&1 || {
+      cat "$RUNNER_TEMP/updater-palette.txt"
+      "$adb" logcat -d > "$RUNNER_TEMP/updater-palette-logcat.txt"
+      exit 1
+    }
+  cat "$RUNNER_TEMP/updater-palette.txt"
+  grep -Fx 'UPDATER_NEUTRAL_ALL_SIGNED_PALETTES_OK cases=16' "$RUNNER_TEMP/updater-palette.txt"
+  grep -Fx 'FIXTURE_VISUAL_PERMISSION_APK_OK' "$RUNNER_TEMP/arne-updater-fixture.log"
+  "$adb" shell pm clear dev.n2k02.updater.smoke | grep -Fx Success
   shizuku="$RUNNER_TEMP/shizuku-v13.6.0.apk"
   curl --fail --location --silent --show-error --retry 2 --max-time 90 \
     https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk -o "$shizuku"

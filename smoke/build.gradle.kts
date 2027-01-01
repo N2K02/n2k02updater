@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -34,6 +36,7 @@ dependencies {
     // Resolve the staged Maven package, not the updater project directly. This proves its POM and
     // module metadata expose the dependency needed by independent Android consumers.
     implementation("dev.n2k02:updater:" + providers.gradleProperty("updaterVersion").orElse("0.1.0-ci").get())
+    implementation("dev.n2k02:theme:0.1.0-exp-bbf520932885") { version { strictly("0.1.0-exp-bbf520932885") } }
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
@@ -50,7 +53,21 @@ val verifyTransitiveNetworkCore = tasks.register("verifyTransitiveNetworkCore") 
         }
     }
 }
-tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(verifyTransitiveNetworkCore) }
+val verifySmokeTheme = tasks.register("verifySmokeTheme") {
+    doLast {
+        val exact = "0.1.0-exp-bbf520932885"
+        val graph = configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult
+            .allComponents.mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" && it.name == "theme" }
+            .map { it.version }.distinct()
+        check(graph == listOf(exact))
+        val aar = configurations.detachedConfiguration(dependencies.create("dev.n2k02:theme:$exact@aar"))
+            .apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(aar.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(digest == "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812")
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(verifyTransitiveNetworkCore, verifySmokeTheme) }
 
 // Validate both resolved graphs and prohibit an accidental AndroidX/JUnit test runner.
 // The platform probe needs only android.app.Instrumentation and the actual signed host.

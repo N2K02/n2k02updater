@@ -34,3 +34,14 @@ fun UpdateStatus.primaryActionLabel(): String = when (this) {
         UpdateRetryAction.CHECK -> "Check again"
     }
 }
+
+/** Bounded icon accent only; phase panels always use the host's paired surface roles. */
+internal enum class UpdatePanelAccent { PRIMARY, SUCCEEDED, ATTENTION, NEUTRAL }
+
+internal fun UpdatePagePhase.panelAccent(): UpdatePanelAccent = when (this) {
+    UpdatePagePhase.AVAILABLE, UpdatePagePhase.READY, UpdatePagePhase.CHECKING,
+    UpdatePagePhase.DOWNLOADING -> UpdatePanelAccent.PRIMARY
+    UpdatePagePhase.CURRENT -> UpdatePanelAccent.SUCCEEDED
+    UpdatePagePhase.FAILED, UpdatePagePhase.PERMISSION -> UpdatePanelAccent.ATTENTION
+    UpdatePagePhase.IDLE -> UpdatePanelAccent.NEUTRAL
+}
