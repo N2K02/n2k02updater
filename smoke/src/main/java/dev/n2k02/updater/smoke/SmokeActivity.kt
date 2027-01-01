@@ -12,6 +12,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import dev.n2k02.theme.N2K02Theme
 import dev.n2k02.theme.N2K02DashboardTheme
+import dev.n2k02.theme.N2K02PlatformPalette
 import kotlinx.coroutines.flow.collect
 import dev.n2k02.updater.*
 import java.net.URL
@@ -128,6 +129,16 @@ class SmokeActivity : ComponentActivity() {
      * inputs. Permission mode performs an ordinary verified download and a
      * genuine denied install-permission transition; it never installs an APK. */
     private fun showVisualFixture(phase: String, config: UpdateConfig) {
+        // Independent resolver from the exact pinned Theme, not sampled from
+        // rendered pixels. Material3's semantic error role can differ from
+        // raw framework system_error resources and dark contrast may be tuned.
+        // This bounded, synthetic smoke-only marker never ships in the AAR.
+        val palette = N2K02PlatformPalette.resolve(this)
+        fun hex(color: Int) = "%08x".format(java.util.Locale.ROOT, color)
+        Log.i("UpdaterPaletteFixture", "phase=$phase dark=${palette.darkTheme} dynamic=${palette.dynamicColorApplied}" +
+            " surface=${hex(palette.surfaceContainerHigh)} on_surface=${hex(palette.onSurface)}" +
+            " primary=${hex(palette.primary)} on_primary=${hex(palette.onPrimary)}" +
+            " tertiary=${hex(palette.tertiary)} error=${hex(palette.error)}")
         val previous = visualSession
         val controller = if (previous != null && previous.first == phase) previous.second else {
             previous?.second?.cancel()

@@ -122,6 +122,19 @@ def parse_color(text):
         raw=raw[2:]
     return tuple(int(raw[i:i+2],16) for i in (0,2,4))
 
+def resolved_fixture_roles(log, phase, dark, aliases):
+    # A marker from the current signed smoke PID and exact expected phase/mode.
+    # The independent verified Theme resolver may intentionally differ from
+    # raw framework error tokens (Material3 uses a fixed semantic palette).
+    keys=("surface","on_surface","primary","on_primary","tertiary","error")
+    pattern=(r"phase="+re.escape(phase)+r" dark="+str(dark).lower()+r" dynamic=true"+
+             "".join(r" "+key+r"=([0-9a-f]{8})" for key in keys))
+    matching=re.findall(pattern,log)
+    if not matching:return None
+    resolved={key:parse_color("#"+value) for key,value in zip(keys,matching[-1])}
+    if any(resolved[key]!=value for key,value in aliases.items()):return None
+    return resolved
+
 def bounds(node):
     match=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.get("bounds",""))
     assert match, "Missing accessibility bounds"
@@ -155,6 +168,11 @@ def self_test():
     assert bounds(ET.fromstring('<node bounds="[1,2][3,4]"/>'))==(1,2,3,4)
     assert contrast((255,255,255),(0,0,0))==21.0
     assert contrast((244,244,244),(37,37,37))>4.5
+    marker="phase=failed dark=false dynamic=true surface=ffe5eae2 on_surface=ff181d18 primary=ff2e6a44 on_primary=ffffffff tertiary=ff3a646f error=ffb3261e"
+    aliases={"surface":(229,234,226),"on_surface":(24,29,24),"primary":(46,106,68),"on_primary":(255,255,255)}
+    assert resolved_fixture_roles(marker,"failed",False,aliases)["error"]==(179,38,30)
+    assert resolved_fixture_roles(marker,"failed",True,aliases) is None
+    assert resolved_fixture_roles(marker,"failed",False,dict(aliases,primary=(1,2,3))) is None
     print("Palette verifier self-test passed")
 
 def run(adb,output):
@@ -170,14 +188,11 @@ def run(adb,output):
         return parse_color(sh("cmd","overlay","lookup",PACKAGE,
                            ("android" if android else PACKAGE)+":color/"+name))
     def roles(dark):
-        suffix="dark" if dark else "light"
         return {
             "surface":role("n2k02_surface_container_high"),
             "on_surface":role("n2k02_on_surface"),
             "primary":role("n2k02_control_accent"),
             "on_primary":role("n2k02_control_on_accent"),
-            "tertiary":role("system_tertiary_"+suffix,True),
-            "error":role("system_error_"+suffix,True),
         }
     def health():
         assert PACKAGE not in a("logcat","-b","crash","-d"),"Signed updater crashed"
@@ -219,9 +234,19 @@ def run(adb,output):
                 sh("input","swipe",str(w//2),str(h*7//10),str(w//2),str(h*4//10),"300")
             time.sleep(2)
         raise AssertionError(f"Actual signed updater label not visible: {phase} {label}")
-    def capture(phase,dark,seed_index,role_values):
+    def capture(phase,dark,seed_index,alias_values):
         title,cta,accent=SCENARIOS[phase]
         title_bounds=find(title,phase,timeout=150 if phase=="permission" else 45)
+        role_values=None
+        for _ in range(12):
+            pid=sh("pidof",PACKAGE)
+            assert re.fullmatch(r"[0-9]+",pid),"Expected one real signed smoke PID"
+            log=a("logcat","-d","--pid="+pid,"-s","UpdaterPaletteFixture:I","*:S")
+            role_values=resolved_fixture_roles(log,phase,dark,alias_values)
+            if role_values is not None:break
+            time.sleep(.5)
+        assert role_values is not None,"Current resolver roles did not match actual Android primary/surface aliases"
+
         time.sleep(1)
         raw=a("exec-out","screencap","-p",binary=True)
         w,h=struct.unpack(">II",raw[16:24])
