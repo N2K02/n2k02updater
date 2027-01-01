@@ -17,10 +17,12 @@ tools="$sdk/build-tools/37.0.0"
 python3 - "$host" "$HOME/.m2/repository/dev/n2k02/updater/$version/updater-$version.aar" <<'PY'
 import re, struct, sys, zipfile
 expected = {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}
-found = {"libn2k02_network_jni.so": set(), "libn2k02_updater_metadata.so": set()}
+found = {"libn2k02_network_jni.so": set()}
 with zipfile.ZipFile(sys.argv[1]) as apk, zipfile.ZipFile(sys.argv[2]) as aar:
+    assert not any(name.startswith("jni/") and name.endswith(".so") for name in aar.namelist()), "Updater must not ship an extra JNI library"
+    assert not any("libn2k02_updater_metadata.so" in name for name in apk.namelist()), "Obsolete metadata JNI packaged"
     for name in apk.namelist():
-        m = re.fullmatch(r"lib/([^/]+)/(libn2k02_(?:network_jni|updater_metadata)\.so)", name)
+        m = re.fullmatch(r"lib/([^/]+)/(libn2k02_network_jni\.so)", name)
         if not m: continue
         found[m.group(2)].add(m.group(1))
         data = apk.read(name)
@@ -37,9 +39,6 @@ with zipfile.ZipFile(sys.argv[1]) as apk, zipfile.ZipFile(sys.argv[2]) as aar:
         loads = [struct.unpack_from(order+align_format, data, off+i*ent+align_offset)[0]
                  for i in range(num) if struct.unpack_from(order+'I', data, off+i*ent)[0] == 1]
         assert loads and all(v >= 16384 for v in loads), (name, loads)
-        if m.group(2) == "libn2k02_updater_metadata.so":
-            assert data == aar.read("jni/" + m.group(1) + "/" + m.group(2)), name
-            assert b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan" in data, name
         print(name, loads)
 assert all(abis == expected for abis in found.values()), found
 PY
@@ -81,9 +80,7 @@ PYREPORT
 
 if [ "$smoke_status" -ne 0 ] || [ "$report_status" -ne 0 ] ||
    ! grep -F 'ARNE_UPDATER_NATIVE_OK' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
-   ! grep -F 'N2K02Updater: Rust metadata object scan active' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
-   ! grep -F 'N2K02Updater: Rust metadata array scan active' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
-   ! grep -F 'Platform JSON cursor preserved mixed-feed order and rejected truncation' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
+   ! grep -F 'Bounded metadata preserved mixed-feed order and rejected truncation' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
    ! grep -Fx 'FIXTURE_MANIFEST_OK client=updater' "$RUNNER_TEMP/arne-updater-fixture.log" ||
    ! grep -Fx 'FIXTURE_PROBE_OK' "$RUNNER_TEMP/arne-updater-fixture.log" ||
    ! grep -E 'FIXTURE_RANGE_OK [0-9]+ [1-9][0-9]{3,}$' "$RUNNER_TEMP/arne-updater-fixture.log"; then

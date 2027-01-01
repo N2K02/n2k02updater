@@ -82,7 +82,7 @@ private class FixtureReleaseSource(context: Context, private val visualPermissio
                 GitHubReleaseSource.parseExperimentalReleases(feed.dropLast(2),
                     config.installedVersionCode)
             }.isFailure)
-            Log.i("UpdaterArneSmoke", "Platform JSON cursor preserved mixed-feed order and rejected truncation")
+            Log.i("UpdaterArneSmoke", "Bounded metadata preserved mixed-feed order and rejected truncation")
             return parsed.copy(apkUrl = "$FIXTURE_ORIGIN/" + when {
                 visualPermission -> "visual-permission.apk"
                 else -> "update.apk"

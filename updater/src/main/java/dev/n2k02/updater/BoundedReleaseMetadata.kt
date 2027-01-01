@@ -4,9 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
-import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import org.json.JSONException
 
@@ -81,7 +79,7 @@ internal object BoundedReleaseMetadata {
 
     private fun scan(json: String, array: Boolean, limit: Int): IntArray {
         if (json.length > limit) throw IOException("Update metadata exceeds size limit")
-        return NativeMetadataScanner.scan(json, array) ?: scanManaged(json, array)
+        return scanManaged(json, array)
             ?: throw IOException("Invalid or oversized update metadata JSON")
     }
 
@@ -92,7 +90,7 @@ internal object BoundedReleaseMetadata {
 
     private class Invalid : Exception()
 
-    /** Same limits, grammar and offsets as the Rust kernel. No JSON DOM allocation. */
+    /** Single bounded structural parser. No JSON DOM allocation during indexing. */
     private class Scanner(private val text: String) {
         private var pos = 0
         private var nodes = 0
@@ -218,84 +216,5 @@ internal object BoundedReleaseMetadata {
             if (pos != text.length) throw Invalid()
             return spans.copyOf(count)
         }
-    }
-}
-
-/** No JNI trusts, authorizes or selects a release; only bounded offsets cross back. */
-internal object NativeMetadataScanner {
-    private const val OUTPUT_BYTES = BoundedReleaseMetadata.MAX_RECORDS * 8
-    private val buffer = object : ThreadLocal<ByteBuffer>() {
-        override fun initialValue() = ByteBuffer.allocateDirect(OUTPUT_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-    }
-    @Volatile private var enabled = try {
-        System.loadLibrary("n2k02_updater_metadata")
-        true
-    } catch (_: LinkageError) {
-        false
-    } catch (_: SecurityException) {
-        false
-    }
-    private val objectUsed = AtomicBoolean(false)
-    private val arrayUsed = AtomicBoolean(false)
-    internal val nativeUsedForTesting: Boolean get() = enabled && (objectUsed.get() || arrayUsed.get())
-    internal val available: Boolean get() = enabled
-
-    @JvmStatic private external fun nativeResumeRange(input:String, offset:Long, status:Int,
-        expected:Long, cap:Long, output:ByteBuffer):Int
-
-    /** Null = unavailable; empty = invalid; three values = validated range. */
-    internal fun resumeRange(input:String,offset:Long,status:Int,expected:Long?,cap:Long):LongArray? {
-        if(!enabled || input.length>128)return null
-        if(expected!=null && expected<0)return LongArray(0)
-        val out=buffer.get()?:return null
-        val result=try{nativeResumeRange(input,offset,status,expected?:-1L,cap,out)}
-            catch(_:LinkageError){return null} catch(_:SecurityException){return null}
-        return when(result){
-            -2 -> null
-            -1 -> LongArray(0)
-            0 -> LongArray(3){out.getLong(it*8)}
-            else -> null
-        }
-    }
-
-    @JvmStatic private external fun nativeScan(input: String, array: Int, output: ByteBuffer): Int
-
-    /** Null means native unavailable; a native syntax/limit rejection is terminal. */
-    @Throws(IOException::class)
-    fun scan(json: String, array: Boolean): IntArray? {
-        if (!enabled) return null
-        if (json.length > BoundedReleaseMetadata.MAX_FEED) throw IOException("Update metadata exceeds size limit")
-        val out = buffer.get() ?: return null
-        val count = try {
-            nativeScan(json, if (array) 1 else 0, out)
-        } catch (_: LinkageError) {
-            enabled = false
-            return null
-        } catch (_: SecurityException) {
-            enabled = false
-            return null
-        }
-        if (count == -2) return null
-        if (count !in 0..BoundedReleaseMetadata.MAX_RECORDS || !array && count != 0)
-            throw IOException("Invalid or oversized update metadata JSON")
-        val result = IntArray(count * 2) { out.getInt(it * 4) }
-        var previous = 0
-        for (i in result.indices step 2) {
-            val start = result[i]
-            val end = result[i + 1]
-            if (start < previous || end <= start || end > json.length ||
-                json[start] != '{' || json[end - 1] != '}') throw IOException("Invalid update metadata index")
-            previous = end
-        }
-        val used = if (array) arrayUsed else objectUsed
-        if (used.compareAndSet(false, true)) {
-            // Only a privacy-safe marker: never URLs, digests, release text or counts.
-            // Android's local JVM test stub can throw for an unavailable Log API.
-            try {
-                android.util.Log.i("N2K02Updater", if (array) "Rust metadata array scan active"
-                    else "Rust metadata object scan active")
-            } catch (_: RuntimeException) { /* diagnostic only */ }
-        }
-        return result
     }
 }

@@ -30,8 +30,6 @@ jobs:
       - name: Install Android SDK
         run: |
           bash .github/scripts/install-sdk37-2.sh
-      - name: Provision pinned metadata Rust/NDK and native tests
-        run: bash .github/scripts/setup-metadata-toolchain.sh
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
@@ -42,7 +40,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
-        run: gradle :updater:assembleDebug :updater:assembleRelease :updater:generatePomFileForReleasePublication :updater:testDebugUnitTest :updater:publishReleasePublicationToMavenLocal -PupdaterVersion=0.1.0-ci -PupdaterMetadataHostNativeDir="$PWD/native/metadata/target/release" --stacktrace
+        run: gradle :updater:assembleDebug :updater:assembleRelease :updater:generatePomFileForReleasePublication :updater:testDebugUnitTest :updater:publishReleasePublicationToMavenLocal -PupdaterVersion=0.1.0-ci --stacktrace
       - name: Upload rendered UI evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -70,8 +68,6 @@ jobs:
       - name: Install Android SDK
         run: |
           bash .github/scripts/install-sdk37-2.sh
-      - name: Provision pinned metadata Rust/NDK and native tests
-        run: bash .github/scripts/setup-metadata-toolchain.sh
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'

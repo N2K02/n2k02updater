@@ -6,7 +6,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("maven-publish")
 }
-val generatedMetadataJni = layout.buildDirectory.dir("generated/metadata-jni")
 
 android {
     namespace = "dev.n2k02.updater"
@@ -15,7 +14,6 @@ android {
         minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
     }
-    sourceSets.getByName("main").jniLibs.srcDir(generatedMetadataJni.get().asFile)
     buildFeatures { compose = true }
     testOptions { unitTests { isIncludeAndroidResources = true } }
     publishing { singleVariant("release") { withSourcesJar() } }
@@ -143,24 +141,4 @@ tasks.register("verifyArneConsumerRelease") {
 tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
-}
-
-// Original portable native metadata scanner, same fixed four ABIs as NetworkCore.
-val buildMetadataJni = tasks.register<Exec>("buildMetadataJni") {
-    group = "build setup"
-    workingDir = rootProject.projectDir
-    commandLine("bash", ".github/scripts/build-metadata.sh", generatedMetadataJni.get().asFile.absolutePath)
-    inputs.dir(rootProject.file("native/metadata/src"))
-    inputs.files(rootProject.file("native/metadata/Cargo.toml"),
-        rootProject.file("native/metadata/Cargo.lock"), rootProject.file(".github/scripts/build-metadata.sh"))
-    outputs.dir(generatedMetadataJni)
-}
-tasks.matching { it.name == "preBuild" || it.name.endsWith("JniLibFolders") }.configureEach {
-    dependsOn(buildMetadataJni)
-}
-providers.gradleProperty("updaterMetadataHostNativeDir").orNull?.let { dir ->
-    tasks.withType<Test>().configureEach {
-        systemProperty("java.library.path", project.file(dir).absolutePath)
-        systemProperty("n2k02.updater.metadata.native.required", "true")
-    }
 }

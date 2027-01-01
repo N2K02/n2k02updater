@@ -22,7 +22,9 @@ class AutoInstallPolicyTest {
         }
         assertFalse(source("updater/consumer-rules.pro").contains("SelfUpdateUserService"))
         assertFalse(source(root + "java/dev/n2k02/updater/BoundedReleaseMetadata.kt").contains("nativeInstallReady"))
-        assertFalse(source("native/metadata/src/lib.rs").contains("nativeInstallReady"))
+        assertFalse(listOf(File("native/metadata"), File("../native/metadata")).any { it.exists() })
+        assertFalse(build.contains("buildMetadataJni"))
+        assertFalse(source(root + "java/dev/n2k02/updater/BoundedReleaseMetadata.kt").contains("NativeMetadataScanner"))
         assertFalse(build.contains("aidl = true"))
         assertTrue(controller.contains("?.cancel(0x4e324b02)"))
         assertFalse(controller.contains("attemptAutomaticInstallation"))

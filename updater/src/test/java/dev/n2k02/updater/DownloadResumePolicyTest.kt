@@ -1,7 +1,6 @@
 package dev.n2k02.updater
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,10 +38,8 @@ class DownloadResumePolicyTest {
         assertFalse(DownloadResumePolicy.canAppend(4096L, 206, null))
         assertFalse(DownloadResumePolicy.canAppend(4096L, 206, "bytes 4096-8191/1099511627776"))
     }
-    @Test fun nativeResumeMatchesManagedAndRequiresActualJniInHostBuild(){
+    @Test fun randomizedResumeRangesPreserveExactValidation(){
         val rng=kotlin.random.Random(432)
-        val required=System.getProperty("n2k02.updater.metadata.native.required")=="true"
-        if(required)assertTrue(NativeMetadataScanner.available)
         val cap=UpdateCacheFiles.MAX_BYTES
         repeat(2000){i->
             val start=rng.nextLong(1,cap)
@@ -61,16 +58,13 @@ class DownloadResumePolicyTest {
             val offset=if(i%7==0)start+1 else start
             val expected=if(i%3==0)total else if(i%3==1)total+1 else null
             val status=if(i%11==0)200 else 206
-            val managed=DownloadResumePolicy.acceptedRange(offset,status,raw,expected,false)
-            assertEquals(managed,DownloadResumePolicy.acceptedRange(offset,status,raw,expected))
-            if(required){
-                val native=NativeMetadataScanner.resumeRange(raw,offset,status,expected,cap)
-                assertNotNull(native)
-                assertEquals(managed,if(native!!.size==3)DownloadResumePolicy.Range(native[0],native[1],native[2])else null)
-            }
+            val valid = i % 8 in listOf(0,1,7) && offset == start && status == 206 &&
+                (expected == null || expected == total)
+            assertEquals(if(valid) DownloadResumePolicy.Range(start,end,total) else null,
+                DownloadResumePolicy.acceptedRange(offset,status,raw,expected))
         }
         val long="bytes "+"0".repeat(150)+"1-1/2"
-        assertEquals(DownloadResumePolicy.acceptedRange(1,206,long,2,false),
+        assertEquals(DownloadResumePolicy.Range(1,1,2),
             DownloadResumePolicy.acceptedRange(1,206,long,2))
         assertFalse(DownloadResumePolicy.canAppend(1,206,"bytes 1-1/2",-1))
     }

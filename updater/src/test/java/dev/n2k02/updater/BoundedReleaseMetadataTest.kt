@@ -2,7 +2,6 @@ package dev.n2k02.updater
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.util.Random
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,7 +16,7 @@ class BoundedReleaseMetadataTest {
             .put("browser_download_url", "https://github.com/example/fixture/releases/download/v$index/fixture.apk")
             .put("digest", "sha256:" + "a".repeat(64)).put("size", 1234))).toString()
 
-    @Test fun nativeAndManagedOffsetsAgreeOnSyntheticCorpus() {
+    @Test fun boundedOffsetsMatchPlatformObjectsOnSyntheticCorpus() {
         val rng = Random(20270101)
         val cases = mutableListOf(
             " [null, {\"a\":\"😀,{}[]\\uD800\"}, 3.2e-2, {\"B\":[{}]} ] ",
@@ -32,15 +31,14 @@ class BoundedReleaseMetadataTest {
         }
         for (json in cases) {
             val expected = requireNotNull(BoundedReleaseMetadata.scanManaged(json, true))
-            if (NativeMetadataScanner.available) {
-                assertArrayEquals(expected, NativeMetadataScanner.scan(json, true))
-            }
+            assertEquals(0, expected.size % 2)
+            assertTrue(expected.indices.step(2).all { i ->
+                expected[i] < expected[i+1] && json[expected[i]] == '{' && json[expected[i+1]-1] == '}'
+            })
             val whole = JSONArray(json)
             val objects = (0 until whole.length()).mapNotNull { whole.optJSONObject(it)?.toString() }
             assertEquals(objects, BoundedReleaseMetadata.records(json).map(JSONObject::toString).toList())
         }
-        if (System.getProperty("n2k02.updater.metadata.native.required") == "true")
-            assertTrue("actual native scanner must have run", NativeMetadataScanner.nativeUsedForTesting)
     }
 
     @Test fun cursorMatchesExactIsolatedObjectsAcrossSkippedNestedValues() {
@@ -93,15 +91,14 @@ class BoundedReleaseMetadataTest {
         }
     }
 
-    @Test fun rejectsMalformedTruncatedAndInvalidUnicodeInBothPaths() {
+    @Test fun rejectsMalformedTruncatedAndInvalidUnicode() {
         val bad = listOf("[{},]", "[{]", "[00]", "[1.]", "[-]", "[1e]", "[tru]",
             "[\"\\x\"]", "[\"\\u12z4\"]", "[\"\n\"]", "[{}]x", "[{'a':1}]",
             "[{\"a\":1,}]", "[[1 2]]", "[\"\uD800\"]")
         val valid = "[{\"é\":\"😀 \\uD800\",\"a\":[null,true,1.3e+9]}]"
         for (json in bad + (0 until valid.length).map { valid.substring(0, it) }) {
             assertNull("managed malformed accepted", BoundedReleaseMetadata.scanManaged(json, true))
-            if (NativeMetadataScanner.available)
-                assertThrows(IOException::class.java) { NativeMetadataScanner.scan(json, true) }
+            assertThrows(IOException::class.java) { BoundedReleaseMetadata.records(json) }
         }
         assertThrows(IOException::class.java) { PublishedUpdateSource.parse("{broken", 0L, false) }
         assertThrows(IOException::class.java) { GitHubReleaseSource.parseExperimentalReleases("[{}]x", 0L) }
@@ -120,8 +117,7 @@ class BoundedReleaseMetadataTest {
         }.joinToString(",", "[", "]")
         for (invalid in listOf(oversized, members, nested, many)) {
             assertNull(BoundedReleaseMetadata.scanManaged(invalid, true))
-            if (NativeMetadataScanner.available)
-                assertThrows(IOException::class.java) { NativeMetadataScanner.scan(invalid, true) }
+            assertThrows(IOException::class.java) { BoundedReleaseMetadata.records(invalid) }
         }
         assertThrows(IOException::class.java) {
             PublishedUpdateSource.parse("{\"note\":\"" + "a".repeat(BoundedReleaseMetadata.MAX_MANIFEST) + "\"}", 1, false)
@@ -162,44 +158,13 @@ class BoundedReleaseMetadataTest {
         assertEquals(83L, GitHubReleaseSource.defaultVersionCode("v8.3"))
     }
 
-    @Test fun actualJniRejectsWrongBufferWithoutMutation() {
-        if (!NativeMetadataScanner.available) return
-        val method = NativeMetadataScanner::class.java.getDeclaredMethod("nativeScan",
-            String::class.java, Int::class.javaPrimitiveType, ByteBuffer::class.java).apply { isAccessible = true }
-        assertEquals(-2, method.invoke(null, "[]", 1, ByteBuffer.allocate(800)))
-        assertEquals(-2, method.invoke(null, "[]", 1, ByteBuffer.allocateDirect(4)))
-        assertEquals(-2, method.invoke(null, "[]", 2, ByteBuffer.allocateDirect(800)))
-        val sink = ByteBuffer.allocateDirect(800)
-        sink.putInt(0, 0x12345678)
-        assertEquals(-1, method.invoke(null, "[{", 1, sink))
-        assertEquals(0x12345678, sink.getInt(0))
-    }
-
-    @Test fun syntheticScannerBenchmarkReportsActualPath() {
+    @Test fun boundedLargeFeedHasExactRecordCountAndWinner() {
         val feed = (0 until 100).map {
             JSONObject(release(it)).put("detail", "Synthetic release metadata 😀".repeat(180)).toString()
         }.joinToString(",", "[", "]")
-        val expected = requireNotNull(BoundedReleaseMetadata.scanManaged(feed, true))
-        fun run(native: Boolean, loops: Int): Pair<Long, Long> {
-            var checksum = 0L
-            val start = System.nanoTime()
-            repeat(loops) {
-                val spans = if (native) NativeMetadataScanner.scan(feed, true)
-                    ?: BoundedReleaseMetadata.scanManaged(feed, true)
-                else BoundedReleaseMetadata.scanManaged(feed, true)
-                checksum += requireNotNull(spans).sum()
-            }
-            return System.nanoTime() - start to checksum
-        }
-        assertEquals(run(false, 5).second, run(true, 5).second)
-        val samples = (1..3).map { i ->
-            if (i % 2 == 0) { val n = run(true, 15); run(false, 15) to n }
-            else run(false, 15) to run(true, 15)
-        }
-        samples.forEach { (k,n) -> assertEquals(k.second,n.second) }
-        assertEquals(200, expected.size)
-        println("Synthetic 100-record metadata scan ${feed.length} UTF-16 units, 15 loops: managed median " +
-            "${samples.map { it.first.first }.sorted()[1] / 1e6} ms; native/fallback median " +
-            "${samples.map { it.second.first }.sorted()[1] / 1e6} ms, JNI=${NativeMetadataScanner.nativeUsedForTesting}")
+        val spans = requireNotNull(BoundedReleaseMetadata.scanManaged(feed, true))
+        assertEquals(200, spans.size)
+        assertEquals(100, BoundedReleaseMetadata.records(feed).count())
+        assertEquals("experimental-pr-1-run-99", GitHubReleaseSource.parseExperimentalReleases(feed, 0)?.tag)
     }
 }

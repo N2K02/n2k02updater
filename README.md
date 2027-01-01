@@ -17,49 +17,28 @@ Private, reusable Android in-app updater for N2K02 apps, based on the existing m
 5. **Distribution:** versioned private dependency; public consuming repositories must authenticate without exposing credentials.
 
 
-## Bounded Rust release metadata
+## Bounded release metadata
 
-- Public GitHub response bytes and in-memory text are capped at 8 MiB;
-  published single-release manifests at 256 KiB. UTF-8 decoding rejects
-  malformed bytes. The bounded Rust structural scan rejects incomplete
-  JSON, raw invalid UTF-16, nesting beyond 32, more than 100 top-level
-  releases, 512 members per nested container, or 100,000 JSON values.
-- JNI returns only validated object offsets in source order. A Kotlin
-  fallback applies the same grammar and caps if native loading is unavailable.
-  Feed records are decoded one at a time using a single platform JSON cursor
-  over the already validated immutable source, rather than copying every
-  record substring or keeping a complete release-array DOM. The cursor follows
-  the Rust/managed UTF-16 spans, verifies record boundaries, and skips nested
-  non-object entries without allocating their DOM. When gaps between indexed
-  objects exceed 16 KiB of UTF-16 units in total, retain bounded isolated-record
-  decoding to avoid a pathological character-by-character walk of skipped data.
-  Only the highest eligible candidate's notes and date are processed; ties retain
-  the first source record.
-  The original platform JSONObject parser remains responsible for record values
-  and duplicate-key behavior.
-- Metadata is not APK authentication. Existing Kotlin URL, channel, track,
-  version, digest and Android package/signature/readback/installer gates
-  remain authoritative. No change to unmetered Wi-Fi policy or fallback.
-- The existing signed minified 4 KiB and 16 KiB fixture exercises both
-  native object and array paths, mixed-feed cursor order/ties and truncated
-  rejection, without contacting a real release or installing the synthetic update. Native, host parity and bounded input
-  tests use synthetic metadata only. For local source builds, provision the pinned SDK/NDK and Rust 1.85.1 targets using
-  `bash .github/scripts/setup-metadata-toolchain.sh`. Performance measurements are host-only;
-  no physical battery or speed claim.
-- Host end-to-end synthetic comparison of the actual previous and current
-  release selection (JDK 21, Kotlin 2.5.0, org.json 20261213, pinned Rust 1.85.1
-  actual JNI or intentionally unavailable library; thread-allocated bytes,
-  five alternating medians of 12 full selections after warm-up): 452k ASCII,
-  524k mixed Unicode, and 9.4k small feeds reduced cumulative managed allocations
-  by 22.0%, 24.1%, and 16.9% on the real native path (28.08→21.92 MB,
-  81.42→61.79 MB, 1.51→1.26 MB). Median times 77.53→77.00,
-  95.28→95.11, and 1.98→1.94 ms were effectively unchanged.
-  Managed fallback allocations dropped 21.9%, 23.1%, and 16.7%
-  (median times 83.67→84.37, 102.20→99.60, and 2.62→2.40 ms).
-  All winners matched. The 4 MiB sparse skipped-value regression probe had
-  unchanged allocation, 26.71→27.27 ms native and 28.62→29.01 ms fallback
-  with the gap threshold. These are cumulative managed allocations, not RSS,
-  native JVM copy volume, physical Android memory, or battery measurements.
+- One managed structural parser caps response bytes and text at 8 MiB,
+  single-release manifests at 256 KiB, depth at 32, top-level records at 100,
+  members at 512 per nested container, and total values at 100,000.
+  Invalid UTF-8, truncated JSON and breached global limits fail closed.
+- Exact UTF-16 spans isolate each object; a platform-rejected record is
+  skipped without logging its text or hiding later valid records.
+  Only the highest eligible candidate's notes and date are processed;
+  ties retain source order.
+- APK URL, channel, track, version, digest and Android package/signature
+  verification remain authoritative. Legacy resume range checks have
+  one managed implementation. NetworkCore retains the Rust-backed
+  verified range and file-digest engine for accelerated Wi-Fi downloads.
+- No updater-specific JNI library is packaged. The previous host-only
+  measurements did not establish a meaningful end-to-end native advantage;
+  this removes duplicate parser code and native packaging. Physical
+  performance and APK-size improvements require measurement.
+- Signed minified 4 KiB and 16 KiB consumer smoke tests still exercise actual
+  metadata selection, malformed-feed rejection, verified Rust NetworkCore
+  transfer and the manual Android installation flow.
+
 
 ## Resilient APK downloads
 
