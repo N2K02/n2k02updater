@@ -2,19 +2,21 @@
 set -euo pipefail
 version="${UPDATER_VERSION:?required exact staged updater version}"
 page_size="${PAGE_SIZE:?required page size}"
+profile="${CORE_PROFILE:-full}"
+case "$profile" in full|slim) ;; *) exit 1 ;; esac
 fixture="${RUNNER_TEMP:?}/arne-updater-fixture"
 bash .github/scripts/prepare-arne-fixture.sh "$fixture"
-gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :smoke:verifySmokeTestDependencyParity --stacktrace
-gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=2 :smoke:assembleRelease --stacktrace
+gradle -PsmokeCoreProfile="$profile" -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :smoke:verifySmokeTestDependencyParity --stacktrace
+gradle -PsmokeCoreProfile="$profile" -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=2 :smoke:assembleRelease --stacktrace
 cp smoke/build/outputs/apk/release/smoke-release.apk "$fixture/update.apk"
-gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :smoke:assembleRelease --stacktrace
+gradle -PsmokeCoreProfile="$profile" -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :smoke:assembleRelease --stacktrace
 host=smoke/build/outputs/apk/release/smoke-release.apk
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 tools="$sdk/build-tools/37.0.0"
 "$tools/apksigner" verify "$host"
 "$tools/apksigner" verify "$fixture/update.apk"
 "$tools/zipalign" -c -P 16 4 "$host"
-python3 - "$host" "$HOME/.m2/repository/dev/n2k02/updater/$version/updater-$version.aar" <<'PY'
+python3 - "$host" "$HOME/.m2/repository/dev/n2k02/updater/$version/updater-$version.aar" "$profile" <<'PY'
 import re, struct, sys, zipfile
 expected = {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}
 found = {"libn2k02_network_jni.so": set()}
@@ -27,6 +29,10 @@ with zipfile.ZipFile(sys.argv[1]) as apk, zipfile.ZipFile(sys.argv[2]) as aar:
         found[m.group(2)].add(m.group(1))
         data = apk.read(name)
         assert data[:4] == b'\x7fELF'
+        # Both profiles share the same soname. Confirm the actual APK contains
+        # the expected native API, not merely the selected Gradle coordinate.
+        extended = b'Java_dev_n2k02_networkcore_ArnePassiveNative_sampleNative\0'
+        assert (extended in data) == (sys.argv[3] == "full"), (name, sys.argv[3])
         order = '<' if data[5] == 1 else '>'
         if data[4] == 2:
             off = struct.unpack_from(order+'Q', data, 32)[0]
@@ -61,7 +67,7 @@ test "$("$adb" shell getconf PAGE_SIZE | tr -d '\r')" = "$page_size"
 "$adb" shell cmd wifi status || true
 "$adb" logcat -c
 smoke_status=0
-gradle -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :updater:verifyArneConsumerRelease --stacktrace || smoke_status=$?
+gradle -PsmokeCoreProfile="$profile" -ParneSmoke=true -PupdaterVersion="$version" -PsmokeVersion=1 :updater:verifyArneConsumerRelease --stacktrace || smoke_status=$?
 "$adb" logcat -d > "$RUNNER_TEMP/arne-updater-logcat.txt"
 report_status=0
 python3 - smoke/build/reports/androidTests/connected/release <<'PYREPORT' || report_status=$?

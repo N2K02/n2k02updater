@@ -296,12 +296,32 @@ before offering installation. No install is started automatically.
 Consumers of the experimental Maven package must also declare the scoped
 `https://maven.pkg.github.com/N2K02/n2k02NetworkCore` repository for
 `dev.n2k02:networkcore`, with their existing private-package credentials. Verify the resolved
-release runtime dependency is exactly `0.1.0-exp-f5745a2540fa`; the published core AAR SHA-256
+release runtime dependency is exactly `0.1.0-exp-1052b244eaee`; the published core AAR SHA-256
 is pinned in `gradle.properties`. Do not use a moving or dynamic dependency version.
 This version exposes the shared adaptive route selector for eligible host integrations;
 the updater still uses strictly unmetered Wi-Fi, with no cellular budget or dual-route opt-in.
 The experimental package has not been approved for stable release. Re-pin to an approved
 stable core and recheck the full release flow before merging to main.
 
-CI tests actual signed, minified consumer APKs on 4 KB and 16 KB page-size emulators,
-with an isolated synthetic HTTPS range fixture and no real user APKs or credentials.
+Updater-only hosts may explicitly select the smaller, same-revision `networkcore-updater`
+module. Include both module names in the scoped NetworkCore repository and substitute
+only the verified exact dependency in the host's configurations:
+
+```kotlin
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("dev.n2k02:networkcore:0.1.0-exp-1052b244eaee"))
+            .using(module("dev.n2k02:networkcore-updater:0.1.0-exp-1052b244eaee"))
+    }
+}
+```
+
+Check the slim AAR SHA-256 from `gradle.properties` and ensure the resolved runtime graph
+contains exactly the slim module at this revision and no full module. The compile graph
+must likewise never contain both. Do not use packaging pickFirst: both share package
+names and the native soname. Hosts that use passive measurements, live buffering or
+advanced networking must retain the full dependency, which remains the published default.
+
+CI exercises the actual staged updater with both full and slim NetworkCore profiles,
+on 4 KB and 16 KB signed, minified consumer APKs, using the same synthetic HTTPS range
+fixture. The native API check verifies the packaged profile. No real user APKs or credentials.

@@ -74,8 +74,16 @@ jobs:
         include:
           - image: google_apis
             page_size: "4096"
+            core_profile: full
           - image: google_apis_ps16k
             page_size: "16384"
+            core_profile: full
+          - image: google_apis
+            page_size: "4096"
+            core_profile: slim
+          - image: google_apis_ps16k
+            page_size: "16384"
+            core_profile: slim
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -104,6 +112,7 @@ jobs:
           GITHUB_ACTOR: ${{ github.actor }}
           UPDATER_VERSION: ${{ needs.build.outputs.version }}
           PAGE_SIZE: ${{ matrix.page_size }}
+          CORE_PROFILE: ${{ matrix.core_profile }}
         shell: bash
         run: |
           set -euo pipefail
@@ -139,7 +148,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: arne-updater-smoke-${{ matrix.page_size }}
+          name: arne-updater-smoke-${{ matrix.core_profile }}-${{ matrix.page_size }}
           path: |
             ${{ runner.temp }}/arne-updater-emulator.log
             ${{ runner.temp }}/arne-updater-logcat.txt

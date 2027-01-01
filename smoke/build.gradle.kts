@@ -42,15 +42,58 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
 }
 
+// Keep the published updater's full dependency by default. Updater-only hosts
+// explicitly substitute the identical-release slim module; no pickFirst or
+// class exclusions may hide a mixed engine graph.
+val coreProfile = providers.gradleProperty("smokeCoreProfile").orElse("full").get()
+require(coreProfile in setOf("full", "slim")) { "Unknown NetworkCore profile: $coreProfile" }
+val exactCoreVersion = providers.gradleProperty("networkCoreVersion").get()
+val expectedCoreModule = if (coreProfile == "slim") "networkcore-updater" else "networkcore"
+if (coreProfile == "slim") {
+    configurations.configureEach {
+        resolutionStrategy.dependencySubstitution {
+            substitute(module("dev.n2k02:networkcore:$exactCoreVersion"))
+                .using(module("dev.n2k02:networkcore-updater:$exactCoreVersion"))
+                .because("Updater-only host uses the verified six-symbol native profile")
+        }
+    }
+}
+
 val verifyTransitiveNetworkCore = tasks.register("verifyTransitiveNetworkCore") {
     doLast {
-        val selected = configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult
-            .allComponents.mapNotNull { it.moduleVersion }
-            .filter { it.group == "dev.n2k02" && it.name == "networkcore" }
-            .map { it.version }.distinct()
-        check(selected == listOf(providers.gradleProperty("networkCoreVersion").get())) {
-            "Updater published package must transitively resolve the exact verified core: $selected"
+        val coreModules = setOf("networkcore", "networkcore-updater")
+        for (name in listOf("releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val graph = configurations.getByName(name).incoming.resolutionResult
+            val unresolved = graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
+            check(unresolved.isEmpty()) { "$name has unresolved dependencies: ${unresolved.map { it.requested.displayName }}" }
+            val selected = graph.allComponents.mapNotNull { it.moduleVersion }
+                .filter { it.group == "dev.n2k02" && it.name in coreModules }
+                .map { it.name to it.version }.distinct()
+            // Updater's implementation dependency may be hidden on the consumer compile
+            // classpath. Runtime must always contain exactly one verified core.
+            check(selected == listOf(expectedCoreModule to exactCoreVersion) ||
+                (name == "releaseCompileClasspath" && selected.isEmpty())) {
+                "$name must not mix or select unverified core modules: $selected"
+            }
+            if (name == "releaseRuntimeClasspath") {
+                val edges = graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                    .filter { edge -> edge.from.moduleVersion?.let { it.group == "dev.n2k02" && it.name == "updater" } == true }
+                    .filter { (it.requested as? org.gradle.api.artifacts.component.ModuleComponentSelector)?.let { req ->
+                        req.group == "dev.n2k02" && req.module == "networkcore" && req.version == exactCoreVersion
+                    } == true }
+                check(edges.isNotEmpty() && edges.all {
+                    it.selected.moduleVersion?.let { m -> m.group == "dev.n2k02" && m.name == expectedCoreModule && m.version == exactCoreVersion } == true
+                }) { "Updater must resolve its exact published core dependency" }
+            }
         }
+        val shaProperty = if (coreProfile == "slim") "networkCoreSlimSha256" else "networkCoreSha256"
+        val aar = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:$expectedCoreModule:$exactCoreVersion@aar")
+        ).apply { isTransitive = false }.singleFile
+        val actual = MessageDigest.getInstance("SHA-256").digest(aar.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(actual == providers.gradleProperty(shaProperty).get()) { "Unexpected $coreProfile core AAR checksum" }
+        println("Verified consumer core profile=$coreProfile coordinate=$expectedCoreModule:$exactCoreVersion")
     }
 }
 val verifySmokeTheme = tasks.register("verifySmokeTheme") {

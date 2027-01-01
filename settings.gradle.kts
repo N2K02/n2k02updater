@@ -50,7 +50,10 @@ dependencyResolutionManagement {
                     }
                 }
             }
-            filter { includeModule("dev.n2k02", "networkcore") }
+            filter {
+                includeModule("dev.n2k02", "networkcore")
+                includeModule("dev.n2k02", "networkcore-updater")
+            }
         }
     }
 }
