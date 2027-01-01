@@ -64,10 +64,19 @@ private class FixtureReleaseSource(context: Context) : GitHubReleaseSource() {
             // candidate selection on a second, synthetic-only release record.
             // It never becomes a download offer or changes the selected channel.
             val experiment = org.json.JSONObject(json).put("prerelease", true)
-            val indexed = GitHubReleaseSource.parseExperimentalReleases("[null,$experiment]",
-                config.installedVersionCode)
+            val low = org.json.JSONObject(experiment.toString()).put("body", "Version code: 1")
+            val ignored = org.json.JSONArray().put(org.json.JSONObject().put("not a release", "nested {} 😀"))
+                .put("escaped, [] \" \\u0000")
+            val tie = org.json.JSONObject(experiment.toString()).put("tag_name", "experimental-pr-1-run-99")
+            val feed = " \r\n[$low, null, $ignored, -2.3e+9, $experiment, $tie] "
+            val indexed = GitHubReleaseSource.parseExperimentalReleases(feed, config.installedVersionCode)
             check(indexed?.experimental == true && indexed.versionCode == parsed.versionCode &&
-                indexed.apkUrl == parsed.apkUrl && indexed.sha256 == parsed.sha256)
+                indexed.tag == parsed.tag && indexed.apkUrl == parsed.apkUrl && indexed.sha256 == parsed.sha256)
+            check(runCatching {
+                GitHubReleaseSource.parseExperimentalReleases(feed.dropLast(2),
+                    config.installedVersionCode)
+            }.isFailure)
+            Log.i("UpdaterArneSmoke", "Platform JSON cursor preserved mixed-feed order and rejected truncation")
             return parsed.copy(apkUrl = "$FIXTURE_ORIGIN/update.apk")
         } catch (failure: Exception) {
             Log.e("UpdaterArneSmoke", "Synthetic metadata request failed type=${failure.javaClass.simpleName}")

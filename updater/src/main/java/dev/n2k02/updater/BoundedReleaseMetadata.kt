@@ -8,6 +8,8 @@ import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
+import org.json.JSONException
+import org.json.JSONTokener
 
 /**
  * Bounds public network metadata before any JSON object allocation. A feed is
@@ -23,6 +25,7 @@ internal object BoundedReleaseMetadata {
     private const val MAX_DEPTH = 32
     private const val MAX_MEMBERS = 512
     private const val MAX_VALUES = 100_000
+    private const val MAX_CURSOR_GAP_CHARS = 16 * 1024
 
     /** Read only the configured limit plus one byte, never trust Content-Length. */
     fun read(input: InputStream, limit: Int): String {
@@ -57,8 +60,57 @@ internal object BoundedReleaseMetadata {
         val spans = scan(json, true, MAX_FEED)
         // Scan every span before returning an offer. A malformed record does
         // not become invisible by stopping on an earlier eligible release.
+        if (spans.isEmpty()) return emptySequence()
+        // A normal release feed is dense. The platform tokener has no portable
+        // allocation-free seek operation; for unusually sparse feeds, retain
+        // the previous isolated-record path instead of walking megabytes of
+        // ignored non-object values one character at a time.
+        var gapChars = 0
+        var prior = 0
+        for (i in spans.indices step 2) {
+            gapChars += spans[i] - prior
+            if (gapChars > MAX_CURSOR_GAP_CHARS) {
+                return sequence {
+                    for (j in spans.indices step 2) {
+                        yield(JSONObject(json.substring(spans[j], spans[j + 1])))
+                    }
+                }
+            }
+            prior = spans[i + 1]
+        }
         return sequence {
-            for (i in spans.indices step 2) yield(JSONObject(json.substring(spans[i], spans[i + 1])))
+            // Both scanner paths return exact UTF-16 object boundaries. Keep one
+            // platform tokener over the already validated immutable feed: the
+            // same JSONObject parser decodes each object without copying that
+            // entire record or constructing a DOM for skipped non-object values.
+            val cursor = JSONTokener(json)
+            var previousEnd = 0
+            for (i in spans.indices step 2) {
+                val start = spans[i]
+                val end = spans[i + 1]
+                // The platform cursor has no portable position getter. Confirm
+                // it stays synchronized across every gap, including whitespace,
+                // commas, nested non-object entries and escaped UTF-16 content.
+                for (at in previousEnd until start) {
+                    if (cursor.next() != json[at]) throw IOException("Invalid update metadata cursor")
+                }
+                val record = try {
+                    JSONObject(cursor)
+                } catch (_: JSONException) {
+                    // Some platform implementations include their entire source
+                    // in syntaxException messages. Preserve rejection without
+                    // exposing release metadata that a caller might log.
+                    throw JSONException("Invalid update metadata record")
+                }
+                // A validated array record is always followed by another code
+                // unit. Verify the parser stopped at its exact boundary, then
+                // leave that unit for the next gap.
+                if (end >= json.length || cursor.next() != json[end])
+                    throw IOException("Invalid update metadata cursor")
+                cursor.back()
+                previousEnd = end
+                yield(record)
+            }
         }
     }
 

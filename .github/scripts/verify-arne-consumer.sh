@@ -83,6 +83,7 @@ if [ "$smoke_status" -ne 0 ] || [ "$report_status" -ne 0 ] ||
    ! grep -F 'ARNE_UPDATER_NATIVE_OK' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
    ! grep -F 'N2K02Updater: Rust metadata object scan active' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
    ! grep -F 'N2K02Updater: Rust metadata array scan active' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
+   ! grep -F 'Platform JSON cursor preserved mixed-feed order and rejected truncation' "$RUNNER_TEMP/arne-updater-logcat.txt" ||
    ! grep -Fx 'FIXTURE_MANIFEST_OK client=updater' "$RUNNER_TEMP/arne-updater-fixture.log" ||
    ! grep -Fx 'FIXTURE_PROBE_OK' "$RUNNER_TEMP/arne-updater-fixture.log" ||
    ! grep -E 'FIXTURE_RANGE_OK [0-9]+ [1-9][0-9]{3,}$' "$RUNNER_TEMP/arne-updater-fixture.log"; then

@@ -43,6 +43,44 @@ class BoundedReleaseMetadataTest {
             assertTrue("actual native scanner must have run", NativeMetadataScanner.nativeUsedForTesting)
     }
 
+    @Test fun cursorMatchesExactIsolatedObjectsAcrossSkippedNestedValues() {
+        val first = release(1, 1300)
+        val high = release(9, 1500)
+        val tied = release(7, 1500)
+        val ignored = JSONArray().put(JSONObject().put("hidden", "ignored { } 😀"))
+            .put("escaped \\uD800 \" comma, {} []")
+            .put(JSONArray().put(1).put(JSONObject().put("nested", true)))
+        val bigSkipped = "😀".repeat(20_000)
+        val nestedSkipped = JSONArray().put(JSONObject().put("not a release", "x"))
+        val feeds = listOf(
+            " \r\n[ $first,\n null,\t$ignored, -2.3e+9, true, \"\\u0000\", $high, $tied ] \t",
+            "[\"$bigSkipped\", $first, $nestedSkipped, $high]",
+            "[{\"a\":1,\"a\":2},$first]", // retain platform duplicate-key behavior
+            "[{}, $first, {}, $high, null]",
+        )
+        for (json in feeds) {
+            val spans = requireNotNull(BoundedReleaseMetadata.scanManaged(json, true))
+            val before = runCatching {
+                (spans.indices step 2).map { i ->
+                    JSONObject(json.substring(spans[i], spans[i + 1])).toString()
+                }
+            }
+            val sequence = BoundedReleaseMetadata.records(json)
+            val after = runCatching { sequence.map(JSONObject::toString).toList() }
+            assertEquals("same platform JSON acceptance", before.isSuccess, after.isSuccess)
+            if (before.isSuccess) {
+                assertEquals(before.getOrThrow(), after.getOrThrow())
+                assertEquals("cursor must be fresh for every iteration", before.getOrThrow(),
+                    sequence.map(JSONObject::toString).toList())
+            }
+        }
+        val winner = requireNotNull(GitHubReleaseSource.parseExperimentalReleases(feeds.first(), 0))
+        assertEquals("experimental-pr-1-run-9", winner.tag)
+        assertThrows(IOException::class.java) {
+            BoundedReleaseMetadata.records("[$first, $high")
+        }
+    }
+
     @Test fun rejectsMalformedTruncatedAndInvalidUnicodeInBothPaths() {
         val bad = listOf("[{},]", "[{]", "[00]", "[1.]", "[-]", "[1e]", "[tru]",
             "[\"\\x\"]", "[\"\\u12z4\"]", "[\"\n\"]", "[{}]x", "[{'a':1}]",
