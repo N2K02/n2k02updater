@@ -29,8 +29,7 @@ private const val PARSED_FIXTURE_ASSET = "https://github.com/$FIXTURE_REPOSITORY
  * no legacy manifest fallback, no proxy/hostname-verification bypass. Only the
  * known synthetic asset's URL is mapped back to the isolated HTTPS fixture.
  */
-private class FixtureReleaseSource(context: Context, private val autoFixture: Boolean = false,
-                                   private val visualPermission: Boolean = false) : GitHubReleaseSource() {
+private class FixtureReleaseSource(context: Context, private val visualPermission: Boolean = false) : GitHubReleaseSource() {
     private val connectivity = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
     override fun latest(config: UpdateConfig): UpdateRelease? {
         check(config.repository == FIXTURE_REPOSITORY && !config.experimentalEnabled && config.releaseTrack == null)
@@ -86,7 +85,6 @@ private class FixtureReleaseSource(context: Context, private val autoFixture: Bo
             Log.i("UpdaterArneSmoke", "Platform JSON cursor preserved mixed-feed order and rejected truncation")
             return parsed.copy(apkUrl = "$FIXTURE_ORIGIN/" + when {
                 visualPermission -> "visual-permission.apk"
-                autoFixture -> "auto-update.apk"
                 else -> "update.apk"
             })
         } catch (failure: Exception) {
@@ -105,19 +103,9 @@ class SmokeActivity : ComponentActivity() {
             showVisualFixture(requireNotNull(visualPhase), config)
             return
         }
-        val automaticFixture = intent.getBooleanExtra("auto_fixture", false)
-        val activeFixture = intent.getBooleanExtra("active_fixture", true)
         val controller = UpdaterController(applicationContext, config,
-            releaseSource = FixtureReleaseSource(applicationContext, automaticFixture),
+            releaseSource = FixtureReleaseSource(applicationContext),
             offerPreferences = getSharedPreferences("synthetic-update", MODE_PRIVATE))
-        if (automaticFixture) controller.configureAutoInstall(object : UpdateAutoInstallGuard {
-            override suspend fun isIdleForAutomaticUpdate() = !activeFixture
-            override suspend fun tryAcquireInstallLease(): UpdateAutoInstallLease? =
-                if (activeFixture) null else object : UpdateAutoInstallLease {
-                    override suspend fun isStillIdle() = !activeFixture
-                    override fun close() = Unit
-                }
-        })
         setContent {
             MaterialTheme {
                 N2K02UpdatePage(controller, UpdateInstallGuard { false })
@@ -182,7 +170,6 @@ class SmokeActivity : ComponentActivity() {
 
     companion object {
         // Retain the synthetic controller over configuration recreation only.
-        // The real native/automatic-install fixture uses its existing separate host path.
         private var visualSession: Pair<String, UpdaterController>? = null
     }
 }

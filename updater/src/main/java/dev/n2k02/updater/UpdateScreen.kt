@@ -43,7 +43,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Feed
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
@@ -190,14 +189,6 @@ private fun UpdatePageContent(
     val status by controller.status.collectAsState()
     val lastCheckedAt by controller.lastCheckedAt.collectAsState()
     val lastCheckFailed by controller.lastCheckFailed.collectAsState()
-    val autoAvailable by controller.autoInstallAvailable.collectAsState()
-    val autoEnabled by controller.autoInstallEnabled.collectAsState()
-    val autoRunning by controller.autoInstallRunning.collectAsState()
-    val autoNotice by controller.autoInstallNotice.collectAsState()
-    DisposableEffect(controller) {
-        val observation = controller.observeAutoAvailability()
-        onDispose { observation.close() }
-    }
     val context = LocalContext.current
     val activity = context.findActivity()
     val appInfo = remember(context.packageName) {
@@ -373,31 +364,6 @@ private fun UpdatePageContent(
                 Switch(checked = experimentalEnabled, onCheckedChange = null)
             }
         }
-        if (autoAvailable) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth().toggleable(
-                    value = autoEnabled, role = Role.Switch,
-                    onValueChange = controller::setAutoInstallEnabled,
-                ),
-            ) {
-                Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Automatic installation (Shizuku)", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Install verified updates when idle. Active sessions require a manual update.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = autoEnabled, onCheckedChange = null)
-            }
-        }
-        if (autoNotice != null) {
-            Text(autoNotice.orEmpty(), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
         HorizontalDivider()
 
         StatusPanel(status = status, installed = appInfo?.versionName)
@@ -415,7 +381,7 @@ private fun UpdatePageContent(
                 }
             }
             else -> {
-                val primaryEnabled = !autoRunning && current !is UpdateStatus.Checking &&
+                val primaryEnabled = current !is UpdateStatus.Checking &&
                     (activity != null || current !is UpdateStatus.Ready &&
                         current !is UpdateStatus.NeedsInstallPermission &&
                         !(current is UpdateStatus.Failed && current.retryAction == UpdateRetryAction.INSTALL))
@@ -450,7 +416,6 @@ private fun UpdatePageContent(
                     ) {
                         OutlinedButton(
                             modifier = Modifier.weight(1f),
-                            enabled = !autoRunning,
                             onClick = { controller.skip(current.release) },
                             shape = MaterialTheme.shapes.extraLarge,
                         ) {

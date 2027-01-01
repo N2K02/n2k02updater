@@ -30,9 +30,6 @@ val networkCoreSha256 = providers.gradleProperty("networkCoreSha256").get()
 
 dependencies {
     implementation("dev.n2k02:networkcore:$networkCoreVersion")
-    // Official Shizuku bridge; consumers declare exactly one compatible provider.
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("androidx.lifecycle:lifecycle-runtime:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.core:core:1.20.0")
