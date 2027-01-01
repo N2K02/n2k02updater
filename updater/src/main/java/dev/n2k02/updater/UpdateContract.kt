@@ -43,6 +43,7 @@ sealed interface UpdateStatus {
         val diagnostics: String? = null,
         val release: UpdateRelease? = null,
         val retryAction: UpdateRetryAction = UpdateRetryAction.CHECK,
+        val acceleratedDownloadFailed: Boolean = false,
     ) : UpdateStatus
 }
 

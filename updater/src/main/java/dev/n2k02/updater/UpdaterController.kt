@@ -58,21 +58,6 @@ class UpdaterController(
     private var verifiedFile: File? = null
     private var installerOpened = false
 
-    // Retained temporarily for source/binary compatibility with existing host apps.
-    // No path may enable automatic installs or request Shizuku authorization.
-    @Deprecated("Updates require manual installation")
-    fun configureAutoInstall(guard: UpdateAutoInstallGuard) = Unit
-    @Deprecated("Updates require manual installation")
-    fun setAutoInstallEnabled(enabled: Boolean) = Unit
-    @Deprecated("Updates require manual installation")
-    val autoInstallEnabled: StateFlow<Boolean> = MutableStateFlow(false)
-    @Deprecated("Updates require manual installation")
-    val autoInstallAvailable: StateFlow<Boolean> = MutableStateFlow(false)
-    @Deprecated("Updates require manual installation")
-    val autoInstallRunning: StateFlow<Boolean> = MutableStateFlow(false)
-    @Deprecated("Updates require manual installation")
-    val autoInstallNotice: StateFlow<String?> = MutableStateFlow(null)
-
     init {
         // Revoke legacy opt-in and cancel only this library's old scheduled job.
         appContext.getSharedPreferences("n2k02_self_update", Context.MODE_PRIVATE).edit().clear().apply()
@@ -244,10 +229,12 @@ class UpdaterController(
         downloadWith(
             release,
             VerifiedApkDownloader(appContext, networkCoreAcceleration(appContext, foregroundAllowed)),
+            accelerated = true,
         )
     }
 
-    private fun downloadWith(release: UpdateRelease, selectedDownloader: VerifiedApkDownloader) {
+    private fun downloadWith(release: UpdateRelease, selectedDownloader: VerifiedApkDownloader,
+                             accelerated: Boolean = false) {
         if (!InstalledVersionPolicy.canInstall(liveConfig().installedVersionCode, release.versionCode)) return
         val generation = downloadGeneration.begin()
         val previous = operation
@@ -274,8 +261,10 @@ class UpdaterController(
             } catch (error: Exception) {
                 if (downloadGeneration.isCurrent(generation)) {
                     mutableStatus.value = UpdateStatus.Failed(
-                        "Download or verification failed", error.message, release,
-                        UpdateRetryAction.DOWNLOAD,
+                        if (accelerated) "Accelerated Wi-Fi download did not finish. Choose a normal download or retry on Wi-Fi."
+                        else "Download or verification failed",
+                        if (accelerated) null else error.message, release,
+                        UpdateRetryAction.DOWNLOAD, acceleratedDownloadFailed = accelerated,
                     )
                 }
             }

@@ -16,7 +16,7 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
     sourceSets.getByName("main").jniLibs.srcDir(generatedMetadataJni.get().asFile)
-    buildFeatures { compose = true; aidl = true }
+    buildFeatures { compose = true }
     testOptions { unitTests { isIncludeAndroidResources = true } }
     publishing { singleVariant("release") { withSourcesJar() } }
     compileOptions {
@@ -143,19 +143,6 @@ tasks.register("verifyArneConsumerRelease") {
 tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
-}
-
-// AIDL-generated Java contains a compiler invocation with a random temporary
-// dependency-file name. It is a build intermediate, not versioned source.
-// Keep the actual source interface in the published sources JAR instead; the
-// generated service class remains in the compiled AAR unchanged.
-tasks.withType<org.gradle.jvm.tasks.Jar>().configureEach {
-    if (name == "sourceReleaseJar") {
-        exclude("dev/n2k02/updater/ISelfUpdateService.java")
-        from(layout.projectDirectory.dir("src/main/aidl")) {
-            include("**/*.aidl")
-        }
-    }
 }
 
 // Original portable native metadata scanner, same fixed four ABIs as NetworkCore.

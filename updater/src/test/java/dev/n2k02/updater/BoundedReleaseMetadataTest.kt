@@ -60,24 +60,36 @@ class BoundedReleaseMetadataTest {
         )
         for (json in feeds) {
             val spans = requireNotNull(BoundedReleaseMetadata.scanManaged(json, true))
-            val before = runCatching {
-                (spans.indices step 2).map { i ->
-                    JSONObject(json.substring(spans[i], spans[i + 1])).toString()
-                }
+            val before = (spans.indices step 2).mapNotNull { i ->
+                try { JSONObject(json.substring(spans[i], spans[i + 1])).toString() }
+                catch (_: org.json.JSONException) { null }
             }
             val sequence = BoundedReleaseMetadata.records(json)
-            val after = runCatching { sequence.map(JSONObject::toString).toList() }
-            assertEquals("same platform JSON acceptance", before.isSuccess, after.isSuccess)
-            if (before.isSuccess) {
-                assertEquals(before.getOrThrow(), after.getOrThrow())
-                assertEquals("cursor must be fresh for every iteration", before.getOrThrow(),
-                    sequence.map(JSONObject::toString).toList())
-            }
+            assertEquals(before, sequence.map(JSONObject::toString).toList())
+            assertEquals("sequence must be fresh for every iteration", before,
+                sequence.map(JSONObject::toString).toList())
         }
         val winner = requireNotNull(GitHubReleaseSource.parseExperimentalReleases(feeds.first(), 0))
         assertEquals("experimental-pr-1-run-9", winner.tag)
         assertThrows(IOException::class.java) {
             BoundedReleaseMetadata.records("[$first, $high")
+        }
+    }
+
+    @Test fun oneInvalidRecordDoesNotHideOtherBoundedRecords() {
+        val first = release(1)
+        val last = release(3)
+        val skipped = mutableListOf<Int>()
+        val json = "[$first,{\"invalid\":true},$last]"
+        val records = BoundedReleaseMetadata.records(json, { skipped += it }) { raw ->
+            if (raw.contains("\"invalid\"")) throw org.json.JSONException("fixture rejection")
+            JSONObject(raw)
+        }.toList()
+        assertEquals(listOf(JSONObject(first).toString(), JSONObject(last).toString()),
+            records.map(JSONObject::toString))
+        assertEquals(listOf(2), skipped)
+        assertThrows(IOException::class.java) {
+            BoundedReleaseMetadata.records("[$first,{broken,$last]", {}, ::JSONObject)
         }
     }
 

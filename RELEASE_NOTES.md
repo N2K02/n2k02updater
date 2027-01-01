@@ -4,7 +4,11 @@
 - Improved: Legacy APK resume ranges use bounded Rust validation, preserving the existing final package verification.
 - Changed: Adopted the verified native NetworkCore successor without enabling cellular downloads or changing install consent.
 
+- Removed: Obsolete Shizuku service and automatic-install compatibility APIs; host apps must use manual installation.
+- Fixed: An unsuccessful accelerated Wi-Fi download offers a separate normal download, with confirmation on metered networks.
+- Improved: An invalid individual release record no longer hides other independently validated records.
+
 ## Stable
 - Improved: Verified APK download compatibility and bounded Rust release metadata processing.
 - Improved: Clearer neutral update status panels, system-colored actions and concise release notes.
-- Added: Optional guarded Shizuku self-updates for compatible apps.
+- Changed: Installation is manual only through Android's installer; removed automatic privileged self-installation.

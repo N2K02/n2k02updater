@@ -118,4 +118,4 @@ internal class JoinedArnePort(
 
 /** Explicit typed transient; never infer retry/fallback from a raw exception or URL. */
 internal class ArneRetryableTransfer : java.net.SocketException("ARNE transient transport failure")
-internal class ArneTerminalTransfer : IOException("ARNE transfer stopped safely")
+internal class ArneTerminalTransfer : IOException("Accelerated Wi-Fi download could not complete")

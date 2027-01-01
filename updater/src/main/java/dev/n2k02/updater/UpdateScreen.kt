@@ -133,8 +133,8 @@ private fun displaySize(bytes: Long): String {
 }
 
 private fun Context.isMeteredConnection(): Boolean = runCatching {
-    getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: false
-}.getOrDefault(false)
+    getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
+}.getOrDefault(true)
 
 /**
  * One complete, vertically scrollable Material 3 Expressive update page.
@@ -212,7 +212,10 @@ private fun UpdatePageContent(
         }
     }
     fun downloadOrConfirm(candidate: UpdateRelease) {
-        if ((candidate.apkSize ?: 0L) >= 20L * 1024 * 1024 && context.isMeteredConnection()) {
+        val afterAcceleratedFailure = (status as? UpdateStatus.Failed)?.let {
+            it.acceleratedDownloadFailed && it.release == candidate
+        } == true
+        if (requiresMeteredDownloadConfirmation(candidate.apkSize, context.isMeteredConnection(), afterAcceleratedFailure)) {
             confirmLargeDownload = candidate
         } else {
             controller.download(candidate)
@@ -234,7 +237,10 @@ private fun UpdatePageContent(
         AlertDialog(
             onDismissRequest = { confirmLargeDownload = null },
             title = { Text("Download over mobile data?") },
-            text = { Text("This update is ${displaySize(candidate.apkSize ?: 0L)}. Mobile data charges may apply.") },
+            text = {
+                Text(candidate.apkSize?.let { "This update is ${displaySize(it)}. Mobile data charges may apply." }
+                    ?: "Update size is unknown. Mobile data charges may apply.")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmLargeDownload = null
