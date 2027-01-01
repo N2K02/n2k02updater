@@ -283,6 +283,24 @@ internal object NativeMetadataScanner {
         false
     }
 
+    @JvmStatic private external fun nativeResumeRange(input:String, offset:Long, status:Int,
+        expected:Long, cap:Long, output:ByteBuffer):Int
+
+    /** Null = unavailable; empty = invalid; three values = validated range. */
+    internal fun resumeRange(input:String,offset:Long,status:Int,expected:Long?,cap:Long):LongArray? {
+        if(!enabled || input.length>128)return null
+        if(expected!=null && expected<0)return LongArray(0)
+        val out=buffer.get()?:return null
+        val result=try{nativeResumeRange(input,offset,status,expected?:-1L,cap,out)}
+            catch(_:LinkageError){return null} catch(_:SecurityException){return null}
+        return when(result){
+            -2 -> null
+            -1 -> LongArray(0)
+            0 -> LongArray(3){out.getLong(it*8)}
+            else -> null
+        }
+    }
+
     @JvmStatic private external fun nativeScan(input: String, array: Int, output: ByteBuffer): Int
 
     /** Null means native unavailable; a native syntax/limit rejection is terminal. */

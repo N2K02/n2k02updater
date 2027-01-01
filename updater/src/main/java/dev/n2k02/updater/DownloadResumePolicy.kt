@@ -17,8 +17,19 @@ internal object DownloadResumePolicy {
 
     fun acceptedRange(
         offset: Long, statusCode: Int, contentRange: String?, expectedSize: Long? = null,
+        allowNative: Boolean = true,
     ): Range? {
         if (offset <= 0 || statusCode != 206) return null
+        if(allowNative && contentRange!=null) {
+            val result=NativeMetadataScanner.resumeRange(contentRange,offset,statusCode,expectedSize,UpdateCacheFiles.MAX_BYTES)
+            if(result!=null) {
+                if(result.size!=3)return null
+                val (start,end,total)=result
+                if(start!=offset||end<start||total<=end||total>UpdateCacheFiles.MAX_BYTES||
+                    (expectedSize!=null&&total!=expectedSize))return null
+                return Range(start,end,total)
+            }
+        }
         val parts = CONTENT_RANGE.matchEntire(contentRange.orEmpty()) ?: return null
         val start = parts.groupValues[1].toLongOrNull() ?: return null
         val end = parts.groupValues[2].toLongOrNull() ?: return null

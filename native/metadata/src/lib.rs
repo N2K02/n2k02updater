@@ -413,3 +413,97 @@ mod tests {
         }
     }
 }
+
+
+// Exact ASCII Content-Range grammar used by the managed legacy APK resume path.
+// No network or file operation is authorized here. Final digest/package/signer
+// verification remains independent.
+fn resume_range(text: &[u16], offset: i64, status: i32, expected: i64, cap: i64) -> Option<[i64; 3]> {
+    if offset <= 0 || status != 206 || cap <= 0 || expected < -1 || text.len() > 128 { return None; }
+    let mut p = Scanner { text, pos: 0, nodes: 0 };
+    p.literal(b"bytes ")?;
+    fn integer(p: &mut Scanner<'_>) -> Option<i64> {
+        let mut n = 0i64;
+        if !p.digit() { return None; }
+        while let Some(c @ 48..=57) = p.peek() {
+            n = n.checked_mul(10)?.checked_add(i64::from(c - 48))?;
+            p.pos += 1;
+        }
+        Some(n)
+    }
+    let start = integer(&mut p)?;
+    if !p.take(b'-') { return None; }
+    let end = integer(&mut p)?;
+    if !p.take(b'/') { return None; }
+    let total = integer(&mut p)?;
+    (p.pos == text.len() && start == offset && end >= start && total > end &&
+        total <= cap && (expected == -1 || expected == total)).then_some([start,end,total])
+}
+
+/// -2: unavailable or oversized for the native path, -1: invalid, 0: valid.
+/// # Safety
+/// Private JNI call: live JVM references and a synchronous caller-owned direct
+/// buffer. Copy at most 128 UTF-16 units; never retain VM references or pointers.
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_n2k02_updater_NativeMetadataScanner_nativeResumeRange(
+    env: *mut *const *const c_void, _class: *mut c_void, input: *mut c_void,
+    offset: i64, status: i32, expected: i64, cap: i64, output: *mut c_void,
+) -> i32 {
+    if env.is_null() || input.is_null() || output.is_null() { return -2; }
+    unsafe {
+        let table = *env;
+        if table.is_null() { return -2; }
+        let slots = [*table.add(164), *table.add(220), *table.add(230), *table.add(231), *table.add(228)];
+        if slots.iter().any(|p| p.is_null()) { return -2; }
+        type Env = *mut *const *const c_void;
+        type Len = unsafe extern "system" fn(Env,*mut c_void)->i32;
+        type Region = unsafe extern "system" fn(Env,*mut c_void,i32,i32,*mut u16);
+        type Addr = unsafe extern "system" fn(Env,*mut c_void)->*mut u8;
+        type Cap = unsafe extern "system" fn(Env,*mut c_void)->i64;
+        type Exception = unsafe extern "system" fn(Env)->u8;
+        let len: Len = core::mem::transmute(slots[0]);
+        let region: Region = core::mem::transmute(slots[1]);
+        let addr: Addr = core::mem::transmute(slots[2]);
+        let capacity: Cap = core::mem::transmute(slots[3]);
+        let exception: Exception = core::mem::transmute(slots[4]);
+        let n = len(env,input);
+        if !(0..=128).contains(&n) || capacity(env,output)<24 { return -2; }
+        let out = addr(env,output);
+        if out.is_null() { return -2; }
+        let mut text = [0u16;128];
+        if n>0 {
+            region(env,input,0,n,text.as_mut_ptr());
+            if exception(env)!=0 { return -2; }
+        }
+        let Some(values)=resume_range(&text[..n as usize],offset,status,expected,cap) else{return -1};
+        let buffer = core::slice::from_raw_parts_mut(out,24);
+        for (i,value) in values.iter().enumerate() {
+            buffer[i*8..i*8+8].copy_from_slice(&value.to_le_bytes());
+        }
+        0
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+    fn check(s:&str,offset:i64,expected:i64)->Option<[i64;3]> {
+        resume_range(&s.encode_utf16().collect::<Vec<_>>(),offset,206,expected,1_073_741_824)
+    }
+    #[test]
+    fn exact_and_leading_zero_ranges() {
+        assert_eq!(check("bytes 4096-8191/16384",4096,-1),Some([4096,8191,16384]));
+        assert_eq!(check("bytes 0001-0001/0002",1,2),Some([1,1,2]));
+        assert_eq!(check("bytes 1-1073741823/1073741824",1,-1),Some([1,1073741823,1073741824]));
+        assert_eq!(check("bytes 1-1/2",1,3),None);
+    }
+    #[test]
+    fn rejects_malformed_overflow_and_mismatched_bounds() {
+        for x in ["bytes 1-0/2","bytes 1-2/2","bytes 0-1/2","bytes 1-1/1073741825",
+            "bytes 1-1/9223372036854775808","bytes 1-1/*","bytes 1-1/2 ",
+            "Bytes 1-1/2","bytes ١-1/2","bytes +1-1/2","bytes 1--1/2","bytes 1-1/2\n"] {
+            assert_eq!(check(x,1,-1),None,"{x}");
+        }
+        assert_eq!(resume_range(&[],1,200,-1,100),None);
+    }
+}
