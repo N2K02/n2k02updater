@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AutoInstallPolicyTest {
+    @Test fun nativeInstallSessionRejectsStaleOrDeniedAccess() {
+        val policy = NativeMetadataScanner
+        assertFalse(policy.installReady(2000, 13, 0, false))
+        assertFalse(policy.installReady(2000, 13, -1, true))
+        assertFalse(policy.installReady(0, 13, 0, true))
+        if (System.getProperty("n2k02.updater.metadata.native.required") == "true") {
+            assertTrue(policy.installReady(2000, 13, 0, true))
+        }
+    }
+
     private val newer = UpdateRelease("experimental-pr-1-run-9", 100009L, listOf("Improved playback"),
         "https://github.com/example/example/releases/download/test/update.apk", 30_000_000L,
         "a".repeat(64), true)
