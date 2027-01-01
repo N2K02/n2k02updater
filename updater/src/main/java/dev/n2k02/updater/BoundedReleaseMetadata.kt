@@ -275,6 +275,14 @@ internal object NativeMetadataScanner {
     internal val nativeUsedForTesting: Boolean get() = enabled && (objectUsed.get() || arrayUsed.get())
     internal val available: Boolean get() = enabled
 
+    @JvmStatic private external fun nativeInstallReady(uid: Int, version: Int, permission: Int, same: Int): Int
+
+    fun installReady(uid: Int, version: Int, permission: Int, same: Boolean): Boolean = try {
+        enabled && nativeInstallReady(uid, version, permission, if (same) 1 else 0) == 1
+    } catch (_: LinkageError) {
+        false
+    }
+
     @JvmStatic private external fun nativeScan(input: String, array: Int, output: ByteBuffer): Int
 
     /** Null means native unavailable; a native syntax/limit rejection is terminal. */

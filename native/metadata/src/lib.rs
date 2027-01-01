@@ -383,3 +383,33 @@ mod tests {
         }
     }
 }
+
+// A permission readback is only a preflight. Android enforces the actual install.
+fn install_ready(uid: i32, version: i32, permission: i32, same_live_session: i32) -> bool {
+    uid == 2000 && version >= 13 && permission == 0 && same_live_session == 1
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_n2k02_updater_NativeMetadataScanner_nativeInstallReady(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    uid: i32,
+    version: i32,
+    permission: i32,
+    same_live_session: i32,
+) -> i32 {
+    i32::from(install_ready(uid, version, permission, same_live_session))
+}
+
+#[test]
+fn install_requires_same_shell_session_and_positive_permission_readback() {
+    assert!(install_ready(2000, 13, 0, 1));
+    assert!(!install_ready(0, 13, 0, 1));
+    assert!(!install_ready(2000, 12, 0, 1));
+    for invalid in [-1, 1, i32::MAX] {
+        assert!(!install_ready(2000, 14, invalid, 1));
+    }
+    for invalid in [-1, 0, 2] {
+        assert!(!install_ready(2000, 14, 0, invalid));
+    }
+}

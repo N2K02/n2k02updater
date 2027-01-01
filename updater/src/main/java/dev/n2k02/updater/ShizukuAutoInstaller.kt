@@ -84,8 +84,18 @@ internal object ShizukuAutoInstaller {
         }
 
     /** Stage/verify first, so the host can re-check session safety immediately before commit. */
+    private fun requireInstallSession(session: IBinder) {
+        check(authorized() && NativeMetadataScanner.installReady(
+            Shizuku.getUid(), Shizuku.getVersion(),
+            Shizuku.checkRemotePermission("android.permission.INSTALL_PACKAGES"),
+            Shizuku.getBinder() === session && session.pingBinder()
+        )) { "Shizuku install access unavailable or session changed. Use manual installation." }
+    }
+
     suspend fun prepare(context: Context, file: File, release: UpdateRelease): Prepared {
-        check(authorized()) { "Shizuku shell permission unavailable" }
+        val session = withContext(Dispatchers.IO) {
+            requireNotNull(Shizuku.getBinder()).also { requireInstallSession(it) }
+        }
         val app = context.applicationContext
         val dir = File(app.cacheDir, "n2k02-updates").canonicalFile
         require(file.isFile && file.canonicalFile.parentFile == dir &&
@@ -134,12 +144,12 @@ internal object ShizukuAutoInstaller {
         val connection = requireNotNull(boundConnection)
         try {
             val token = withContext(Dispatchers.IO) {
-                check(authorized()) { "Shizuku permission revoked" }
+                requireInstallSession(session)
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
                     service.stage(fd, file.length(), release.sha256, release.versionCode)
                 }
             }
-            return Prepared(service, args, connection, token)
+            return Prepared(service, args, connection, token, session)
         } catch (e: Throwable) {
             withContext(NonCancellable + Dispatchers.Main) {
                 runCatching { Shizuku.unbindUserService(args, connection, true) }
@@ -150,11 +160,11 @@ internal object ShizukuAutoInstaller {
 
     internal class Prepared(
         private val service: ISelfUpdateService, private val args: Shizuku.UserServiceArgs,
-        private val connection: ServiceConnection, private val token: String,
+        private val connection: ServiceConnection, private val token: String, private val session: IBinder,
     ) {
         private var committed = false
         suspend fun commit() = withContext(Dispatchers.IO) {
-            check(authorized()) { "Shizuku permission revoked before commit" }
+            requireInstallSession(session)
             service.commit(token)
             committed = true
         }
