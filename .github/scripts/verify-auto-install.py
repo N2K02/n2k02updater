@@ -20,9 +20,9 @@ def wait_for(action, seconds=90):
     end=time.monotonic()+seconds
     while time.monotonic() < end:
         result=action()
-        if result: return result
+        # ElementTree leaf nodes are falsey; a matched accessibility node is valid.\n        if isinstance(result, ET.Element) or result:\n            return result
         time.sleep(1)
-    raise AssertionError("bounded synthetic UI wait failed")
+    raise AssertionError("bounded synthetic UI wait failed")\n\n# Regression: a real accessibility text/switch leaf has no children.\n_probe = ET.Element("node", text="synthetic leaf")\nassert wait_for(lambda: _probe, seconds=1) is _probe
 
 def version():
     line = a("shell","pm","list","packages","--show-versioncode",pkg)
@@ -49,7 +49,7 @@ def start(active):
     a("shell","am","force-stop",pkg)
     a("shell","am","start","-W","-n",pkg+"/.SmokeActivity","--ez","auto_fixture","true",
       "--ez","active_fixture",str(active).lower())
-    wait_for(lambda: matching("Update available") or matching("Download") or matching("Check for updates"))
+    labels = ("Update available", "Download", "Check for updates")\n    wait_for(lambda: any(n.get("package") == pkg and\n        any(label in n.get("text", "") or label in n.get("content-desc", "") for label in labels)\n        for n in nodes()))
 
 def enable():
     node=wait_for(lambda: matching(toggle))
