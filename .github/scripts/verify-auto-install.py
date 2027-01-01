@@ -8,7 +8,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-adb, host, fixture, shizuku = sys.argv[1:]
+self_test = sys.argv[1:] == ["--self-test"]
+adb, host, fixture, shizuku = ("", "", "", "") if self_test else sys.argv[1:]
 pkg = "dev.n2k02.updater.smoke"
 manager = "moe.shizuku.privileged.api"
 toggle = "Automatic installation (Shizuku)"
@@ -20,9 +21,11 @@ def wait_for(action, seconds=90):
     end=time.monotonic()+seconds
     while time.monotonic() < end:
         result=action()
-        # ElementTree leaf nodes are falsey; a matched accessibility node is valid.\n        if isinstance(result, ET.Element) or result:\n            return result
+        # ElementTree leaf nodes are falsey; a matched accessibility node is valid.
+        if isinstance(result, ET.Element) or result:
+            return result
         time.sleep(1)
-    raise AssertionError("bounded synthetic UI wait failed")\n\n# Regression: a real accessibility text/switch leaf has no children.\n_probe = ET.Element("node", text="synthetic leaf")\nassert wait_for(lambda: _probe, seconds=1) is _probe
+    raise AssertionError("bounded synthetic UI wait failed")
 
 def version():
     line = a("shell","pm","list","packages","--show-versioncode",pkg)
@@ -36,9 +39,16 @@ def nodes():
     except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return []
 
+def node_matches(n, label, package=pkg):
+    return n.get("package") == package and (
+        label in n.get("text", "") or label in n.get("content-desc", ""))
+
 def matching(label, package=pkg):
-    return next((n for n in nodes() if n.get("package")==package and
-        (label in n.get("text","") or label in n.get("content-desc",""))),None)
+    return next((n for n in nodes() if node_matches(n, label, package)), None)
+
+def update_page_present(snapshot):
+    return any(node_matches(n, label) for n in snapshot
+               for label in ("Update available", "Download", "Check for updates"))
 
 def tap(node):
     x1,y1,x2,y2=map(int,re.findall(r"\d+",node.attrib["bounds"]))
@@ -49,7 +59,7 @@ def start(active):
     a("shell","am","force-stop",pkg)
     a("shell","am","start","-W","-n",pkg+"/.SmokeActivity","--ez","auto_fixture","true",
       "--ez","active_fixture",str(active).lower())
-    labels = ("Update available", "Download", "Check for updates")\n    wait_for(lambda: any(n.get("package") == pkg and\n        any(label in n.get("text", "") or label in n.get("content-desc", "") for label in labels)\n        for n in nodes()))
+    wait_for(lambda: update_page_present(nodes()))
 
 def enable():
     node=wait_for(lambda: matching(toggle))
@@ -72,6 +82,17 @@ def enable():
         if version()==2: return
         time.sleep(1)
     raise AssertionError("Shizuku consent was not observed")
+
+if self_test:
+    leaf = ET.Element("node", text="Download", package=pkg)
+    unrelated = ET.Element("node", text="Download", package="test.other")
+    assert wait_for(lambda: leaf, seconds=1) is leaf
+    assert wait_for(lambda: True, seconds=1) is True
+    assert update_page_present([leaf])
+    assert not update_page_present([unrelated])
+    assert not update_page_present([])
+    print("AUTO_INSTALL_FIXTURE_HELPERS_OK")
+    sys.exit(0)
 
 assert a("shell","id","-u")=="2000"
 a("install","-r",host,timeout=180)
