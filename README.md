@@ -296,7 +296,7 @@ before offering installation. No install is started automatically.
 Consumers of the experimental Maven package must also declare the scoped
 `https://maven.pkg.github.com/N2K02/n2k02NetworkCore` repository for
 `dev.n2k02:networkcore`, with their existing private-package credentials. Verify the resolved
-release runtime dependency is exactly `0.1.0-exp-1052b244eaee`; the published core AAR SHA-256
+release runtime dependency is exactly `0.1.0-exp-504f687a4a62`; the published core AAR SHA-256
 is pinned in `gradle.properties`. Do not use a moving or dynamic dependency version.
 This version exposes the shared adaptive route selector for eligible host integrations;
 the updater still uses strictly unmetered Wi-Fi, with no cellular budget or dual-route opt-in.
@@ -310,8 +310,8 @@ only the verified exact dependency in the host's configurations:
 ```kotlin
 configurations.configureEach {
     resolutionStrategy.dependencySubstitution {
-        substitute(module("dev.n2k02:networkcore:0.1.0-exp-1052b244eaee"))
-            .using(module("dev.n2k02:networkcore-updater:0.1.0-exp-1052b244eaee"))
+        substitute(module("dev.n2k02:networkcore:0.1.0-exp-504f687a4a62"))
+            .using(module("dev.n2k02:networkcore-updater:0.1.0-exp-504f687a4a62"))
     }
 }
 ```

@@ -19,6 +19,8 @@ class NetworkCoreProfileContractTest {
         assertTrue(smoke.contains("networkCoreSlimSha256"))
         assertTrue(smoke.contains("edges.isNotEmpty()"))
         val properties = source("gradle.properties")
+        assertTrue(properties.contains("networkCoreVersion=0.1.0-exp-504f687a4a62"))
+        assertTrue(properties.contains("networkCoreSha256=e2e1f938e16e81935f5ccb5c806e668531d63beed0df3abc8ba0ce0b1539f66a"))
         assertTrue(properties.contains("networkCoreSlimSha256=298842d3409e41eabb88a9b21e39bf59fed641d81588f48f4f8a75f93d39d8ed"))
     }
 
