@@ -29,13 +29,17 @@ jobs:
           java-version: '17'
       - name: Install Android SDK
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1); fi
-          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+          bash .github/scripts/install-sdk37-2.sh
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
+      - name: Validate channel-specific release notes
+        run: python3 .github/scripts/verify-update-palette.py --self-test && python3 .github/scripts/release-notes-test.py && python3 .github/scripts/release-notes.py experimental && python3 .github/scripts/release-notes.py stable
       - name: Compile updater
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
         run: gradle :updater:assembleDebug :updater:assembleRelease :updater:generatePomFileForReleasePublication :updater:testDebugUnitTest :updater:publishReleasePublicationToMavenLocal -PupdaterVersion=0.1.0-ci --stacktrace
       - name: Upload rendered UI evidence
         if: always()
@@ -49,6 +53,7 @@ jobs:
           test -s "$HOME/.m2/repository/dev/n2k02/updater/0.1.0-ci/updater-0.1.0-ci.aar"
           test -s "$HOME/.m2/repository/dev/n2k02/updater/0.1.0-ci/updater-0.1.0-ci.pom"
           test -s "$HOME/.m2/repository/dev/n2k02/updater/0.1.0-ci/updater-0.1.0-ci.module"
+          python3 .github/scripts/verify-sources.py "$HOME/.m2/repository/dev/n2k02/updater/0.1.0-ci/updater-0.1.0-ci-sources.jar"
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish_package == true && github.ref == 'refs/heads/main'
@@ -62,9 +67,7 @@ jobs:
           java-version: '17'
       - name: Install Android SDK
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1); fi
-          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+          bash .github/scripts/install-sdk37-2.sh
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
@@ -72,6 +75,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
           UPDATER_VERSION: ${{ inputs.updater_version }}
         run: |
           echo "$UPDATER_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Invalid package version"; exit 1; }

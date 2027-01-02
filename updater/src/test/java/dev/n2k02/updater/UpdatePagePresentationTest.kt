@@ -1,9 +1,20 @@
 package dev.n2k02.updater
 
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Test
 
 class UpdatePagePresentationTest {
+    @Test fun failedAcceleratedDownloadOffersNormalDownloadWithMeteredConfirmation() {
+        val failed = UpdateStatus.Failed("Download did not finish", release = offer,
+            retryAction = UpdateRetryAction.DOWNLOAD, acceleratedDownloadFailed = true)
+        assertEquals("Normal download", failed.primaryActionLabel())
+        for (size in listOf(null, 1024L, 50L * 1024 * 1024)) {
+            assertTrue(requiresMeteredDownloadConfirmation(size, true, true))
+            assertFalse(requiresMeteredDownloadConfirmation(size, false, true))
+        }
+        assertFalse(requiresMeteredDownloadConfirmation(1024L, true, false))
+        assertTrue(requiresMeteredDownloadConfirmation(20L * 1024 * 1024, true, false))
+    }
     private val offer = UpdateRelease(
         tag = "v4.0", versionCode = 400L, notes = listOf("Stability"),
         apkUrl = "https://example.org/app.apk", apkSize = 1024L,
@@ -36,5 +47,18 @@ class UpdatePagePresentationTest {
             retryAction = UpdateRetryAction.INSTALL).primaryActionLabel())
         assertEquals("Check again", UpdateStatus.Failed("error",
             retryAction = UpdateRetryAction.DOWNLOAD).primaryActionLabel())
+    }
+    @Test fun everyPhaseHasAnExplicitBoundedIconAccent() {
+        val expected = mapOf(
+            UpdatePagePhase.IDLE to UpdatePanelAccent.NEUTRAL,
+            UpdatePagePhase.CHECKING to UpdatePanelAccent.PRIMARY,
+            UpdatePagePhase.CURRENT to UpdatePanelAccent.SUCCEEDED,
+            UpdatePagePhase.AVAILABLE to UpdatePanelAccent.PRIMARY,
+            UpdatePagePhase.DOWNLOADING to UpdatePanelAccent.PRIMARY,
+            UpdatePagePhase.READY to UpdatePanelAccent.PRIMARY,
+            UpdatePagePhase.PERMISSION to UpdatePanelAccent.ATTENTION,
+            UpdatePagePhase.FAILED to UpdatePanelAccent.ATTENTION,
+        )
+        assertEquals(expected, UpdatePagePhase.entries.associateWith { it.panelAccent() })
     }
 }

@@ -1,0 +1,3 @@
+# Manual installation only
+
+The shared updater checks release metadata and downloads and verifies APKs. Installation is initiated explicitly by the user through Android's package installer and remains subject to each host's install guard. The former Shizuku automatic installation, scheduled job and notification capability have been removed. The obsolete host guard APIs, Shizuku service, AIDL and native preflight have been removed. Consumers must remove legacy automatic-install calls when repinning; only the manual install guard remains. Existing automatic-install consent and the legacy job are cleared when the controller initializes.

@@ -4,17 +4,17 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
-import org.json.JSONArray
 
 /**
  * Public GitHub Releases adapter. No GitHub token is embedded in consuming apps.
  * Both stable releases and experimental prereleases are read directly without a token.
  */
-class GitHubReleaseSource(
+open class GitHubReleaseSource(
     private val connectTimeoutMs: Int = 10_000,
     private val readTimeoutMs: Int = 15_000,
 ) {
-    fun latest(config: UpdateConfig): UpdateRelease? {
+    /** Consumers may supply a release source explicitly; the default remains public GitHub Releases. */
+    open fun latest(config: UpdateConfig): UpdateRelease? {
         if (config.releaseTrack != null) {
             // Fail closed: never use /latest or legacy unscoped releases for a tracked APK.
             val releases = fetchReleases(config.repository, latest = false) ?: return null
@@ -47,7 +47,7 @@ class GitHubReleaseSource(
             val status = connection.responseCode
             if (status == 404) return null
             if (status != 200) throw IOException(requestFailure(status))
-            return connection.inputStream.bufferedReader().use { it.readText() }
+            return connection.inputStream.use { BoundedReleaseMetadata.read(it, BoundedReleaseMetadata.MAX_FEED) }
         } finally {
             connection.disconnect()
         }
@@ -61,6 +61,35 @@ class GitHubReleaseSource(
             else "GitHub release request failed (HTTP $status)"
 
         private val sha256Pattern = Regex("sha256:([a-fA-F0-9]{64})")
+        private val digestHex = Regex("[a-f0-9]{64}")
+        private val trackedCodePattern = Regex("""(?im)^[ \t]*Version code:[ \t]*(\d+)[ \t]*$""")
+        private val releaseCodePattern = Regex("""(?im)^\s*Version code:\s*(\d+)\s*$""")
+        private val experimentalCodePattern = Regex("""^experimental-pr-\d+-run-(\d+)$""", RegexOption.IGNORE_CASE)
+        private val stableCodePattern = Regex("^(?:sdcleaner-)?v?(\\d+)\\.(\\d+)$", RegexOption.IGNORE_CASE)
+
+        // Decode notes and date only for the highest eligible candidate. All
+        // original acceptance predicates still run in Kotlin before ordering.
+        private data class Candidate(
+            val tag: String,
+            val code: Long,
+            val sha: String?,
+            val experimental: Boolean,
+            val body: String,
+            val apkUrl: String,
+            val apkSize: Long?,
+            val publishedAt: String,
+        ) {
+            fun offer() = UpdateRelease(
+                tag = tag,
+                versionCode = code,
+                notes = ReleaseNotes.fromBody(body),
+                apkUrl = apkUrl,
+                apkSize = apkSize,
+                sha256 = sha,
+                experimental = experimental,
+                publishedAtMillis = ReleaseDateParser.parse(publishedAt),
+            )
+        }
 
         /** The stable tag encodes the version. Experimental tags encode PR and run. */
         fun belongsToTrack(tag: String, assetName: String, track: String): Boolean {
@@ -84,63 +113,50 @@ class GitHubReleaseSource(
 
         fun parseTrackedReleases(json: String, config: UpdateConfig): UpdateRelease? {
             val track = requireNotNull(config.releaseTrack)
-            val releases = runCatching { JSONArray(json) }.getOrNull() ?: return null
-            return (0 until releases.length()).mapNotNull { index ->
-                val release = releases.optJSONObject(index) ?: return@mapNotNull null
-                if (release.opt("draft") != false) return@mapNotNull null
-                val tag = release.optString("tag_name")
-                val experimental = release.opt("prerelease") as? Boolean ?: return@mapNotNull null
-                if (experimental != tag.startsWith("experimental-", ignoreCase = true) ||
-                    experimental && !config.experimentalEnabled
-                ) return@mapNotNull null
-                val code = trackedVersionCode(release.optString("body")) ?: return@mapNotNull null
-                if (code <= config.installedVersionCode) return@mapNotNull null
-                val assets = release.optJSONArray("assets") ?: return@mapNotNull null
-                val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-                    .singleOrNull {
-                        val name = it.optString("name")
-                        name.startsWith(config.repository.substringAfter('/') + "-", ignoreCase = true) &&
-                            belongsToTrack(tag, name, track) &&
-                            isCanonicalAssetUrl(it.optString("browser_download_url"), config.repository, tag, name)
-                    } ?: return@mapNotNull null
-                val sha = sha256Pattern.matchEntire(apk.optString("digest"))?.groupValues?.get(1)?.lowercase()
-                    ?: return@mapNotNull null
-                UpdateRelease(
-                    tag = tag,
-                    versionCode = code,
-                    notes = release.optString("body").lineSequence()
-                        .map { it.trim().removePrefix("- ").removePrefix("* ") }
-                        .filter { it.isNotBlank() && !it.startsWith("#") }
-                        .take(12).toList(),
-                    apkUrl = apk.optString("browser_download_url"),
-                    apkSize = apk.optLong("size").takeIf { it > 0 },
-                    sha256 = sha,
-                    experimental = experimental,
-                    publishedAtMillis = ReleaseDateParser.parse(release.optString("published_at")),
-                )
-            }.maxByOrNull { it.versionCode }
+            return try {
+                BoundedReleaseMetadata.records(json).mapNotNull { release ->
+                    if (release.opt("draft") != false) return@mapNotNull null
+                    val tag = release.optString("tag_name")
+                    val experimental = release.opt("prerelease") as? Boolean ?: return@mapNotNull null
+                    if (experimental != tag.startsWith("experimental-", ignoreCase = true) ||
+                        experimental && !config.experimentalEnabled
+                    ) return@mapNotNull null
+                    val code = trackedVersionCode(release.optString("body")) ?: return@mapNotNull null
+                    if (code <= config.installedVersionCode) return@mapNotNull null
+                    val assets = release.optJSONArray("assets") ?: return@mapNotNull null
+                    val apk = (0 until assets.length()).asSequence().mapNotNull { assets.optJSONObject(it) }
+                        .singleOrNull {
+                            val name = it.optString("name")
+                            name.startsWith(config.repository.substringAfter('/') + "-", ignoreCase = true) &&
+                                belongsToTrack(tag, name, track) &&
+                                isCanonicalAssetUrl(it.optString("browser_download_url"), config.repository, tag, name)
+                        } ?: return@mapNotNull null
+                    val sha = sha256Pattern.matchEntire(apk.optString("digest"))?.groupValues?.get(1)?.lowercase()
+                        ?: return@mapNotNull null
+                    Candidate(tag, code, sha, experimental, release.optString("body"),
+                        apk.optString("browser_download_url"), apk.optLong("size").takeIf { it > 0 },
+                        release.optString("published_at"))
+                }.maxByOrNull { it.code }?.offer()
+            } catch (_: Exception) {
+                null // Malformed tracked metadata never produces an offer.
+            }
         }
 
         private fun trackedVersionCode(body: String): Long? =
-            Regex("""(?im)^[ \t]*Version code:[ \t]*(\d+)[ \t]*$""")
-                .findAll(body).singleOrNull()?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
+            trackedCodePattern.findAll(body).singleOrNull()?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
 
         fun releaseVersionCode(body: String): Long? =
-            Regex("""(?im)^\s*Version code:\s*(\d+)\s*$""")
-                .find(body)?.groupValues?.get(1)?.toLongOrNull()
+            releaseCodePattern.find(body)?.groupValues?.get(1)?.toLongOrNull()
 
         /** Existing experimental build tags encode versionCode as 100000 + run number. */
         fun experimentalVersionCode(tag: String): Long? {
-            val run = Regex("""^experimental-pr-\d+-run-(\d+)$""", RegexOption.IGNORE_CASE)
-                .matchEntire(tag)?.groupValues?.get(1)?.toLongOrNull() ?: return null
+            val run = experimentalCodePattern.matchEntire(tag)?.groupValues?.get(1)?.toLongOrNull() ?: return null
             return if (run > 0 && run <= Long.MAX_VALUE - 100_000L) 100_000L + run else null
         }
 
         /** GitHub prereleases carry their Android versionCode in the release notes. */
         fun parseExperimentalReleases(json: String, installedVersionCode: Long): UpdateRelease? {
-            val releases = JSONArray(json)
-            return (0 until releases.length()).mapNotNull { index ->
-                val release = releases.optJSONObject(index) ?: return@mapNotNull null
+            return BoundedReleaseMetadata.records(json).mapNotNull { release ->
                 if (release.optBoolean("draft") || !release.optBoolean("prerelease")) return@mapNotNull null
                 val code = releaseVersionCode(release.optString("body"))
                     ?: experimentalVersionCode(release.optString("tag_name"))
@@ -149,7 +165,7 @@ class GitHubReleaseSource(
                 val tag = release.optString("tag_name").trim()
                 if (tag.isBlank()) return@mapNotNull null
                 val assets = release.optJSONArray("assets") ?: return@mapNotNull null
-                val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+                val apk = (0 until assets.length()).asSequence().mapNotNull { assets.optJSONObject(it) }
                     .firstOrNull {
                         it.optString("name").endsWith(".apk", ignoreCase = true) &&
                             it.optString("browser_download_url")
@@ -157,21 +173,11 @@ class GitHubReleaseSource(
                     } ?: return@mapNotNull null
                 val digest = apk.optString("digest")
                 val sha = digest.removePrefix("sha256:").lowercase()
-                    .takeIf { digest.startsWith("sha256:") && it.matches(Regex("[a-f0-9]{64}")) }
-                UpdateRelease(
-                    tag = tag,
-                    versionCode = code,
-                    notes = release.optString("body").lineSequence()
-                        .map { it.trim().removePrefix("- ").removePrefix("* ") }
-                        .filter { it.isNotBlank() && !it.startsWith("#") }
-                        .take(12).toList(),
-                    apkUrl = apk.optString("browser_download_url"),
-                    apkSize = apk.optLong("size").takeIf { it > 0 },
-                    sha256 = sha,
-                    experimental = true,
-                    publishedAtMillis = ReleaseDateParser.parse(release.optString("published_at")),
-                )
-            }.maxByOrNull { it.versionCode }
+                    .takeIf { digest.startsWith("sha256:") && it.matches(digestHex) }
+                Candidate(tag, code, sha, true, release.optString("body"),
+                    apk.optString("browser_download_url"), apk.optLong("size").takeIf { it > 0 },
+                    release.optString("published_at"))
+            }.maxByOrNull { it.code }?.offer()
         }
         /**
          * Parse release metadata. A tag is not assumed to equal Android versionCode:
@@ -183,6 +189,7 @@ class GitHubReleaseSource(
             versionCodeFromTag: (String) -> Long? = ::defaultVersionCode,
             repository: String? = null,
         ): UpdateRelease? {
+            BoundedReleaseMetadata.validateObject(json)
             val root = JSONObject(json)
             if (root.optBoolean("draft") || root.optBoolean("prerelease")) return null
             val tag = root.optString("tag_name").trim()
@@ -200,14 +207,11 @@ class GitHubReleaseSource(
                     ?: versionCodeFromTag(tag) ?: continue
                 if (code <= installedVersionCode) continue
                 val sha = digest.removePrefix("sha256:").lowercase()
-                    .takeIf { digest.startsWith("sha256:") && it.matches(Regex("[a-f0-9]{64}")) }
+                    .takeIf { digest.startsWith("sha256:") && it.matches(digestHex) }
                 return UpdateRelease(
                     tag = tag,
                     versionCode = code,
-                    notes = root.optString("body").lineSequence()
-                        .map { it.trim().removePrefix("- ").removePrefix("* ") }
-                        .filter { it.isNotBlank() && !it.startsWith("#") }
-                        .take(12).toList(),
+                    notes = ReleaseNotes.fromBody(root.optString("body")),
                     apkUrl = downloadUrl,
                     apkSize = asset.optLong("size").takeIf { it > 0 },
                     sha256 = sha,
@@ -220,11 +224,11 @@ class GitHubReleaseSource(
 
         /** Default mapping for v1.8 -> 18, matching the original mRadio convention. */
         fun defaultVersionCode(tag: String): Long? {
-            val match = Regex("^(?:sdcleaner-)?v?(\\d+)\\.(\\d+)$", RegexOption.IGNORE_CASE).matchEntire(tag)
+            val match = stableCodePattern.matchEntire(tag)
                 ?: return null
             val major = match.groupValues[1].toLongOrNull() ?: return null
             val minor = match.groupValues[2].toLongOrNull() ?: return null
-            if (minor > 9 || major > Long.MAX_VALUE / 10) return null
+            if (minor > 9 || major > (Long.MAX_VALUE - minor) / 10) return null
             return major * 10 + minor
         }
     }

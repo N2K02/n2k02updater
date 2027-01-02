@@ -17,6 +17,29 @@ Private, reusable Android in-app updater for N2K02 apps, based on the existing m
 5. **Distribution:** versioned private dependency; public consuming repositories must authenticate without exposing credentials.
 
 
+## Bounded release metadata
+
+- One managed structural parser caps response bytes and text at 8 MiB,
+  single-release manifests at 256 KiB, depth at 32, top-level records at 100,
+  members at 512 per nested container, and total values at 100,000.
+  Invalid UTF-8, truncated JSON and breached global limits fail closed.
+- Exact UTF-16 spans isolate each object; a platform-rejected record is
+  skipped without logging its text or hiding later valid records.
+  Only the highest eligible candidate's notes and date are processed;
+  ties retain source order.
+- APK URL, channel, track, version, digest and Android package/signature
+  verification remain authoritative. Legacy resume range checks have
+  one managed implementation. NetworkCore retains the Rust-backed
+  verified range and file-digest engine for accelerated Wi-Fi downloads.
+- No updater-specific JNI library is packaged. The previous host-only
+  measurements did not establish a meaningful end-to-end native advantage;
+  this removes duplicate parser code and native packaging. Physical
+  performance and APK-size improvements require measurement.
+- Signed minified 4 KiB and 16 KiB consumer smoke tests still exercise actual
+  metadata selection, malformed-feed rejection, verified Rust NetworkCore
+  transfer and the manual Android installation flow.
+
+
 ## Resilient APK downloads
 
 - HTTPS-only redirects, checksum-scoped partial APKs, and safe HTTP Range validation.
@@ -255,3 +278,50 @@ bad Wi-Fi/mobile-data transitions, and recording/casting guards.
 - No automatic install during active recording or other protected operations.
 
 **Status:** shared updater UI and reliability features are implemented. Each consuming app must update its package dependency and wire its existing navigation and lifecycle adapter to the shared API; this does not migrate host apps automatically.
+
+### Experimental ARNE Wi-Fi update transfers
+
+The experimental updater can offer a separate **Accelerated Wi-Fi download** action for releases
+with an advertised APK size and SHA-256. Confirm it on the Updates page; keep that page visible
+until verification finishes. It uses the shared NetworkCore Rust-backed range validator and
+digest implementation, with Android HTTPS trust and explicit validated unmetered Wi-Fi only.
+Mobile data is not requested, and an unavailable accelerated session cannot silently switch
+to the default connection. The ordinary Download option remains a separate choice.
+
+An accelerated session retains only bounded, same-release private transfer state; cancellation
+joins writers before the cache lock is released. The original shared updater still validates
+the complete SHA-256, APK package, installed/advertised version and signing certificates
+before offering installation. No install is started automatically.
+
+Consumers of the experimental Maven package must also declare the scoped
+`https://maven.pkg.github.com/N2K02/n2k02NetworkCore` repository for
+`dev.n2k02:networkcore`, with their existing private-package credentials. Verify the resolved
+release runtime dependency is exactly `0.1.0-exp-504f687a4a62`; the published core AAR SHA-256
+is pinned in `gradle.properties`. Do not use a moving or dynamic dependency version.
+This version exposes the shared adaptive route selector for eligible host integrations;
+the updater still uses strictly unmetered Wi-Fi, with no cellular budget or dual-route opt-in.
+The experimental package has not been approved for stable release. Re-pin to an approved
+stable core and recheck the full release flow before merging to main.
+
+Updater-only hosts may explicitly select the smaller, same-revision `networkcore-updater`
+module. Include both module names in the scoped NetworkCore repository and substitute
+only the verified exact dependency in the host's configurations:
+
+```kotlin
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("dev.n2k02:networkcore:0.1.0-exp-504f687a4a62"))
+            .using(module("dev.n2k02:networkcore-updater:0.1.0-exp-504f687a4a62"))
+    }
+}
+```
+
+Check the slim AAR SHA-256 from `gradle.properties` and ensure the resolved runtime graph
+contains exactly the slim module at this revision and no full module. The compile graph
+must likewise never contain both. Do not use packaging pickFirst: both share package
+names and the native soname. Hosts that use passive measurements, live buffering or
+advanced networking must retain the full dependency, which remains the published default.
+
+CI exercises the actual staged updater with both full and slim NetworkCore profiles,
+on 4 KB and 16 KB signed, minified consumer APKs, using the same synthetic HTTPS range
+fixture. The native API check verifies the packaged profile. No real user APKs or credentials.

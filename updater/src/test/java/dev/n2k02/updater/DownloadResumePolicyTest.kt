@@ -1,5 +1,6 @@
 package dev.n2k02.updater
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,6 +38,37 @@ class DownloadResumePolicyTest {
         assertFalse(DownloadResumePolicy.canAppend(4096L, 206, null))
         assertFalse(DownloadResumePolicy.canAppend(4096L, 206, "bytes 4096-8191/1099511627776"))
     }
+    @Test fun randomizedResumeRangesPreserveExactValidation(){
+        val rng=kotlin.random.Random(432)
+        val cap=UpdateCacheFiles.MAX_BYTES
+        repeat(2000){i->
+            val start=rng.nextLong(1,cap)
+            val end=rng.nextLong(start,cap)
+            val total=rng.nextLong(end+1,cap+1)
+            val raw=when(i%8){
+                0->"bytes $start-$end/$total"
+                1->"bytes 000$start-$end/$total"
+                2->"bytes $start-$end/$total "
+                3->"bytes $start-$end/*"
+                4->"bytes $start-$end/9223372036854775808"
+                5->"bytes $start-$end/$end"
+                6->"bytes $start-$end/$total\n"
+                else->"bytes $start-$end/$total"
+            }
+            val offset=if(i%7==0)start+1 else start
+            val expected=if(i%3==0)total else if(i%3==1)total+1 else null
+            val status=if(i%11==0)200 else 206
+            val valid = i % 8 in listOf(0,1,7) && offset == start && status == 206 &&
+                (expected == null || expected == total)
+            assertEquals(if(valid) DownloadResumePolicy.Range(start,end,total) else null,
+                DownloadResumePolicy.acceptedRange(offset,status,raw,expected))
+        }
+        val long="bytes "+"0".repeat(150)+"1-1/2"
+        assertEquals(DownloadResumePolicy.Range(1,1,2),
+            DownloadResumePolicy.acceptedRange(1,206,long,2))
+        assertFalse(DownloadResumePolicy.canAppend(1,206,"bytes 1-1/2",-1))
+    }
+
     @Test fun rangeTotalMustMatchKnownReleaseSize() {
         assertTrue(DownloadResumePolicy.canAppend(4096L, 206, "bytes 4096-8191/16384", 16384L))
         assertFalse(DownloadResumePolicy.canAppend(4096L, 206, "bytes 4096-8191/16384", 32768L))

@@ -1,12 +1,19 @@
+import java.security.MessageDigest
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
+
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.plugin.compose")
     id("maven-publish")
 }
+
 android {
     namespace = "dev.n2k02.updater"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
-    defaultConfig { minSdk = 26 }
+    defaultConfig {
+        minSdk = 26
+        consumerProguardFiles("consumer-rules.pro")
+    }
     buildFeatures { compose = true }
     testOptions { unitTests { isIncludeAndroidResources = true } }
     publishing { singleVariant("release") { withSourcesJar() } }
@@ -16,7 +23,12 @@ android {
     }
 }
 
+val networkCoreVersion = providers.gradleProperty("networkCoreVersion").get()
+val networkCoreSha256 = providers.gradleProperty("networkCoreSha256").get()
+
 dependencies {
+    implementation("dev.n2k02:networkcore:$networkCoreVersion")
+    implementation("androidx.lifecycle:lifecycle-runtime:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.core:core:1.20.0")
     testImplementation("junit:junit:4.13.2")
@@ -77,4 +89,56 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
+    group = "verification"
+    description = "Verify the exact published ARNE artifact and Android variant dependency graph."
+    doLast {
+        check(networkCoreVersion.matches(Regex("""0\.1\.0-exp-[a-f0-9]{12}"""))) {
+            "Only the reviewed exact-head experimental NetworkCore version is allowed here"
+        }
+        check(networkCoreSha256.matches(Regex("[a-f0-9]{64}")))
+        val file = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:networkcore:$networkCoreVersion@aar"),
+        ).singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        check(actual == networkCoreSha256) { "NetworkCore AAR checksum mismatch" }
+        listOf("debugCompileClasspath", "debugRuntimeClasspath",
+            "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { name ->
+            val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter {
+                    it.group == "dev.n2k02" && it.name == "networkcore"
+                }.map { it.version }.distinct()
+            check(selected == listOf(networkCoreVersion)) {
+                "$name selected unexpected NetworkCore versions: $selected"
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyNetworkCoreArtifact)
+}
+tasks.register("verifyArneConsumerRelease") {
+    group = "verification"
+    description = "Run signed minified exact-staged-AAR updater host on the connected emulator."
+    if (providers.gradleProperty("arneSmoke").orNull != "true") {
+        doLast { error("Enable the isolated smoke host and prepare a synthetic signed fixture first") }
+    } else {
+        dependsOn(verifyNetworkCoreArtifact, ":smoke:connectedReleaseAndroidTest")
+    }
+}
+
+tasks.withType<AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }

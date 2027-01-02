@@ -17,7 +17,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -68,6 +67,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -86,6 +86,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import java.util.concurrent.atomic.AtomicBoolean
 import java.text.DateFormat
 import java.util.Date
 import org.json.JSONObject
@@ -129,8 +133,8 @@ private fun displaySize(bytes: Long): String {
 }
 
 private fun Context.isMeteredConnection(): Boolean = runCatching {
-    getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: false
-}.getOrDefault(false)
+    getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
+}.getOrDefault(true)
 
 /**
  * One complete, vertically scrollable Material 3 Expressive update page.
@@ -192,8 +196,26 @@ private fun UpdatePageContent(
         runCatching { context.installedAppInfo() }.getOrNull()
     }
     var confirmLargeDownload by remember { mutableStateOf<UpdateRelease?>(null) }
+    var confirmAcceleratedDownload by remember { mutableStateOf<UpdateRelease?>(null) }
+    val owner = activity as? LifecycleOwner
+    val foreground = remember(owner) { AtomicBoolean(false) }
+    DisposableEffect(owner) {
+        val lifecycle = owner?.lifecycle
+        val observer = LifecycleEventObserver { _, _ ->
+            foreground.set(lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true)
+        }
+        lifecycle?.addObserver(observer)
+        foreground.set(lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true)
+        onDispose {
+            foreground.set(false)
+            lifecycle?.removeObserver(observer)
+        }
+    }
     fun downloadOrConfirm(candidate: UpdateRelease) {
-        if ((candidate.apkSize ?: 0L) >= 20L * 1024 * 1024 && context.isMeteredConnection()) {
+        val afterAcceleratedFailure = (status as? UpdateStatus.Failed)?.let {
+            it.acceleratedDownloadFailed && it.release == candidate
+        } == true
+        if (requiresMeteredDownloadConfirmation(candidate.apkSize, context.isMeteredConnection(), afterAcceleratedFailure)) {
             confirmLargeDownload = candidate
         } else {
             controller.download(candidate)
@@ -215,7 +237,10 @@ private fun UpdatePageContent(
         AlertDialog(
             onDismissRequest = { confirmLargeDownload = null },
             title = { Text("Download over mobile data?") },
-            text = { Text("This update is ${displaySize(candidate.apkSize ?: 0L)}. Mobile data charges may apply.") },
+            text = {
+                Text(candidate.apkSize?.let { "This update is ${displaySize(it)}. Mobile data charges may apply." }
+                    ?: "Update size is unknown. Mobile data charges may apply.")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmLargeDownload = null
@@ -223,6 +248,21 @@ private fun UpdatePageContent(
                 }) { Text("Download") }
             },
             dismissButton = { TextButton(onClick = { confirmLargeDownload = null }) { Text("Cancel") } },
+        )
+    }
+
+    confirmAcceleratedDownload?.let { candidate ->
+        AlertDialog(
+            onDismissRequest = { confirmAcceleratedDownload = null },
+            title = { Text("Accelerated Wi-Fi download?") },
+            text = { Text("ARNE can download verified ranges over unmetered Wi-Fi. Keep this page open until the update is verified. No mobile data will be used by ARNE; if Wi-Fi is unavailable, use the normal download instead.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmAcceleratedDownload = null
+                    controller.downloadAccelerated(candidate, foreground::get)
+                }) { Text("Accelerate") }
+            },
+            dismissButton = { TextButton(onClick = { confirmAcceleratedDownload = null }) { Text("Cancel") } },
         )
     }
 
@@ -407,6 +447,20 @@ private fun UpdatePageContent(
                         CenteredAction(primaryIcon, current.primaryActionLabel())
                     }
                 }
+                val accelerateCandidate = when (current) {
+                    is UpdateStatus.Available -> current.release
+                    is UpdateStatus.Failed -> current.release?.takeIf { current.retryAction == UpdateRetryAction.DOWNLOAD }
+                    else -> null
+                }
+                if (owner != null && accelerateCandidate != null &&
+                    accelerateCandidate.apkSize?.let { it in 1..ArneCacheScope.MAX_APK_BYTES } == true &&
+                    ArneCacheScope.name(accelerateCandidate) != null && !context.isMeteredConnection()
+                ) {
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { confirmAcceleratedDownload = accelerateCandidate },
+                    ) { Text("Accelerated Wi-Fi download (experimental)") }
+                }
                 if (current is UpdateStatus.NeedsInstallPermission) {
                     TextButton(
                         modifier = Modifier.fillMaxWidth(),
@@ -429,7 +483,7 @@ private fun UpdatePageContent(
         if (release != null && release.notes.isNotEmpty()) {
             ExpandableDetailsCard(
                 title = "What's new",
-                content = release.notes.joinToString("\n") { "• $it" },
+                content = ReleaseNotes.fromEntries(release.notes).joinToString("\n") { "• $it" },
                 resetKey = release.tag,
             )
         }
@@ -481,8 +535,8 @@ private fun ExpandableDetailsCard(
             animationSpec = spring(stiffness = Spring.StiffnessLow)),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
-            containerColor = if (isError) MaterialTheme.colorScheme.errorContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -490,7 +544,8 @@ private fun ExpandableDetailsCard(
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.Feed,
-                    contentDescription = null)
+                    contentDescription = null,
+                    tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(title, modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
@@ -516,26 +571,14 @@ private fun ExpandableDetailsCard(
 
 @Composable
 private fun StatusPanel(status: UpdateStatus, installed: String?) {
-    val background by animateColorAsState(
-        targetValue = when (status.pagePhase()) {
-            UpdatePagePhase.CURRENT -> MaterialTheme.colorScheme.tertiaryContainer
-            UpdatePagePhase.AVAILABLE, UpdatePagePhase.READY -> MaterialTheme.colorScheme.primaryContainer
-            UpdatePagePhase.FAILED, UpdatePagePhase.PERMISSION -> MaterialTheme.colorScheme.errorContainer
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        animationSpec = tween(durationMillis = 270),
-        label = "Update panel background",
-    )
-    val foreground = when (status.pagePhase()) {
-        UpdatePagePhase.CURRENT -> MaterialTheme.colorScheme.onTertiaryContainer
-        UpdatePagePhase.AVAILABLE, UpdatePagePhase.READY -> MaterialTheme.colorScheme.onPrimaryContainer
-        UpdatePagePhase.FAILED, UpdatePagePhase.PERMISSION -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
+    // Keep the entire status panel in the host's neutral surface family.
+    // Color communicates the phase through the compact icon and progress only;
+    // text retains accessible paired surface contrast, and primary actions
+    // below keep the system-selected Material primary/onPrimary roles.
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
-        color = background,
-        contentColor = foreground,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth().animateContentSize(
             animationSpec = spring(stiffness = Spring.StiffnessLow),
         ),
@@ -565,6 +608,12 @@ private fun StatusPanel(status: UpdateStatus, installed: String?) {
                             },
                             contentDescription = null,
                             modifier = Modifier.size(44.dp),
+                            tint = when (phase.panelAccent()) {
+                                UpdatePanelAccent.PRIMARY -> MaterialTheme.colorScheme.primary
+                                UpdatePanelAccent.SUCCEEDED -> MaterialTheme.colorScheme.tertiary
+                                UpdatePanelAccent.ATTENTION -> MaterialTheme.colorScheme.error
+                                UpdatePanelAccent.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -625,7 +674,8 @@ private fun StatusPanel(status: UpdateStatus, installed: String?) {
                     Spacer(Modifier.size(12.dp))
                     Surface(
                         shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.20f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ) {
                         Text(
                             "No update required",

@@ -61,7 +61,7 @@ class RenderedLayoutTest {
             capture(name, scale)
             val skip = compose.onNodeWithText("Skip this version").performScrollTo().assertIsDisplayed()
                 .fetchSemanticsNode().boundsInRoot
-            val download = compose.onNode(hasText("Download", substring = true) and hasClickAction())
+            val download = compose.onNode(hasText("Download update") and hasClickAction())
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("Download and Skip must not overlap", skip.right <= download.left)
             capture("$name-actions", scale)

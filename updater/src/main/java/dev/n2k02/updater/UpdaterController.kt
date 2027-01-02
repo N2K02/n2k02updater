@@ -59,6 +59,10 @@ class UpdaterController(
     private var installerOpened = false
 
     init {
+        // Revoke legacy opt-in and cancel only this library's old scheduled job.
+        appContext.getSharedPreferences("n2k02_self_update", Context.MODE_PRIVATE).edit().clear().apply()
+        runCatching { appContext.getSystemService(android.app.job.JobScheduler::class.java)?.cancel(0x4e324b02) }
+        runCatching { appContext.getSystemService(android.app.NotificationManager::class.java)?.cancel(0x4e324b02) }
         // Drop APKs of releases that are already installed or no longer offered.
         scope.launch(Dispatchers.IO) {
             UpdateCacheFiles.exclusive {
@@ -78,7 +82,9 @@ class UpdaterController(
     }
 
     /** Throttled automatic refresh that preserves pending downloads and install state. */
-    fun refreshIfDue() = check(manual = false)
+    fun refreshIfDue() {
+        check(manual = false)
+    }
 
     /** Invoke from Activity.onResume without gating on Idle or Current. */
     fun onHostResume(activity: Activity, installGuard: UpdateInstallGuard) {
@@ -214,6 +220,21 @@ class UpdaterController(
     }
 
     fun download(release: UpdateRelease) {
+        downloadWith(release, downloader)
+    }
+
+    /** A one-shot explicit user selection; never silently spends cellular data. */
+    internal fun downloadAccelerated(release: UpdateRelease, foregroundAllowed: () -> Boolean) {
+        if (!foregroundAllowed()) return
+        downloadWith(
+            release,
+            VerifiedApkDownloader(appContext, networkCoreAcceleration(appContext, foregroundAllowed)),
+            accelerated = true,
+        )
+    }
+
+    private fun downloadWith(release: UpdateRelease, selectedDownloader: VerifiedApkDownloader,
+                             accelerated: Boolean = false) {
         if (!InstalledVersionPolicy.canInstall(liveConfig().installedVersionCode, release.versionCode)) return
         val generation = downloadGeneration.begin()
         val previous = operation
@@ -226,7 +247,7 @@ class UpdaterController(
             // writer before entering the next transfer, without blocking Main.
             previous?.join()
             try {
-                val file = downloader.download(release, liveConfig()) { progress ->
+                val file = selectedDownloader.download(release, liveConfig()) { progress ->
                     mutableStatus.update { current ->
                         downloadGeneration.progress(generation, current, release, progress)
                     }
@@ -240,8 +261,10 @@ class UpdaterController(
             } catch (error: Exception) {
                 if (downloadGeneration.isCurrent(generation)) {
                     mutableStatus.value = UpdateStatus.Failed(
-                        "Download or verification failed", error.message, release,
-                        UpdateRetryAction.DOWNLOAD,
+                        if (accelerated) "Accelerated Wi-Fi download did not finish. Choose a normal download or retry on Wi-Fi."
+                        else "Download or verification failed",
+                        if (accelerated) null else error.message, release,
+                        UpdateRetryAction.DOWNLOAD, acceleratedDownloadFailed = accelerated,
                     )
                 }
             }

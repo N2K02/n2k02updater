@@ -18,7 +18,14 @@ import kotlin.coroutines.coroutineContext
  * Downloads into app-private cache and validates APK identity before it is exposed to an installer.
  * This does not grant install permission or start an installation.
  */
-class VerifiedApkDownloader(private val context: Context) {
+class VerifiedApkDownloader internal constructor(
+    private val context: Context,
+    private val acceleration: ArneAcceleration?,
+) {
+    // The existing public constructor remains unchanged: ordinary updater consumers use
+    // the existing trusted transport. A future verified internal binding supplies the port.
+    constructor(context: Context) : this(context, null)
+
     /**
      * Resume interrupted downloads only when the server honors HTTP Range.
      * Partial bytes are scoped to the release version AND expected SHA-256 and
@@ -57,6 +64,7 @@ class VerifiedApkDownloader(private val context: Context) {
             open = ::openSecureConnection,
             verify = { file -> verifyPackage(file, config, release.versionCode) },
             log = { Log.i("N2K02Updater", it) },
+            acceleration = acceleration,
         ).fetch(release, onProgress)
     }
 
@@ -85,7 +93,7 @@ class VerifiedApkDownloader(private val context: Context) {
         throw IOException("Too many APK redirects")
     }
 
-    private fun verifyPackage(file: File, config: UpdateConfig, advertisedVersion: Long) {
+    internal fun verifyPackage(file: File, config: UpdateConfig, advertisedVersion: Long, requireExactVersion: Boolean = config.releaseTrack != null) {
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
             else PackageManager.GET_SIGNATURES
@@ -104,7 +112,7 @@ class VerifiedApkDownloader(private val context: Context) {
         } else {
             pm.getPackageInfo(config.packageName, flags)
         }
-        if (config.releaseTrack != null && version != advertisedVersion) {
+        if (requireExactVersion && version != advertisedVersion) {
             throw IOException("APK version does not match release metadata")
         }
         @Suppress("DEPRECATION")
